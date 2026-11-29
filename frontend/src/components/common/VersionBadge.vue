@@ -651,9 +651,10 @@ import {
 import { useClipboard } from '@/composables/useClipboard'
 import Icon from '@/components/icons/Icon.vue'
 
-const GITHUB_REPO = 'Wei-Shaw/sub2api'
-// Docker Hub image published by CI (tags carry no "v" prefix, e.g. weishaw/sub2api:0.1.146)
-const DOCKER_IMAGE = 'weishaw/sub2api'
+// Fork: releases and images are published by Link2Link/sub2api
+const GITHUB_REPO = 'Link2Link/sub2api'
+// GHCR image published by CI (tags carry no "v" prefix, e.g. ghcr.io/link2link/sub2api:0.2.26-link.1)
+const DOCKER_IMAGE = 'ghcr.io/link2link/sub2api'
 
 const { t } = useI18n()
 

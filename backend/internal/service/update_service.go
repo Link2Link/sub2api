@@ -30,7 +30,10 @@ var (
 const (
 	updateCacheKey = "update_check_cache"
 	updateCacheTTL = 1200 // 20 minutes
-	githubRepo     = "Wei-Shaw/sub2api"
+	// Fork: 在线检查更新 / 下载 / 回退均使用本 fork 的 GitHub Releases
+	githubRepo = "Link2Link/sub2api"
+	// Fork: 本 fork 发布版本的后缀标识（如 0.2.26-link.1），见 compareVersions
+	forkVersionTag = "link"
 
 	// Security: allowed download domains for updates
 	allowedDownloadHost = "github.com"
@@ -637,33 +640,98 @@ func (s *UpdateService) saveToCache(ctx context.Context, info *UpdateInfo) {
 	_ = s.cache.SetUpdateInfo(ctx, string(data), time.Duration(updateCacheTTL)*time.Second)
 }
 
-// compareVersions compares two semantic versions
+// compareVersions compares two versions and returns -1, 0 or 1.
+//
+// The major.minor.patch core is compared first. On a tie the "-suffix" decides:
+//   - fork releases (suffix "link.N") are additional releases on top of the same
+//     upstream version: 0.2.26 < 0.2.26-link.1 < 0.2.26-link.2 < 0.2.26-link.10 < 0.2.27
+//   - any other suffix is a semver pre-release: 0.2.27-rc.1 < 0.2.27
+//
+// Suffix identifiers are compared per semver: numeric ones numerically, numeric
+// before alphanumeric, and a shorter identifier list first when it is a prefix.
+// Build metadata ("+...") is ignored.
 func compareVersions(current, latest string) int {
-	currentParts := parseVersion(current)
-	latestParts := parseVersion(latest)
-
+	a, b := parseVersion(current), parseVersion(latest)
 	for i := 0; i < 3; i++ {
-		if currentParts[i] < latestParts[i] {
-			return -1
-		}
-		if currentParts[i] > latestParts[i] {
-			return 1
+		if c := compareVersionInts(a.core[i], b.core[i]); c != 0 {
+			return c
 		}
 	}
-	return 0
+	if c := compareVersionInts(a.suffixRank(), b.suffixRank()); c != 0 {
+		return c
+	}
+	return compareVersionSuffix(a.suffix, b.suffix)
 }
 
-func parseVersion(v string) [3]int {
-	v = strings.TrimPrefix(v, "v")
+type parsedVersion struct {
+	core   [3]int
+	suffix []string // dot-separated identifiers after "-", e.g. ["link", "1"]
+}
+
+// suffixRank orders versions sharing the same core: pre-release < release < fork release.
+func (v parsedVersion) suffixRank() int {
+	switch {
+	case len(v.suffix) == 0:
+		return 0
+	case v.suffix[0] == forkVersionTag:
+		return 1
+	default:
+		return -1
+	}
+}
+
+func parseVersion(v string) parsedVersion {
+	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+	if idx := strings.IndexByte(v, '+'); idx != -1 {
+		v = v[:idx]
+	}
+	var result parsedVersion
 	if idx := strings.IndexByte(v, '-'); idx != -1 {
+		if suffix := v[idx+1:]; suffix != "" {
+			result.suffix = strings.Split(suffix, ".")
+		}
 		v = v[:idx]
 	}
 	parts := strings.Split(v, ".")
-	result := [3]int{0, 0, 0}
 	for i := 0; i < len(parts) && i < 3; i++ {
 		if parsed, err := strconv.Atoi(parts[i]); err == nil {
-			result[i] = parsed
+			result.core[i] = parsed
 		}
 	}
 	return result
+}
+
+func compareVersionSuffix(a, b []string) int {
+	for i := 0; i < len(a) && i < len(b); i++ {
+		if c := compareVersionIdentifier(a[i], b[i]); c != 0 {
+			return c
+		}
+	}
+	return compareVersionInts(len(a), len(b))
+}
+
+func compareVersionIdentifier(a, b string) int {
+	na, errA := strconv.Atoi(a)
+	nb, errB := strconv.Atoi(b)
+	switch {
+	case errA == nil && errB == nil:
+		return compareVersionInts(na, nb)
+	case errA == nil:
+		return -1
+	case errB == nil:
+		return 1
+	default:
+		return strings.Compare(a, b)
+	}
+}
+
+func compareVersionInts(a, b int) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	default:
+		return 0
+	}
 }

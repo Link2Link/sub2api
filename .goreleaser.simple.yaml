@@ -64,7 +64,8 @@ release:
     owner: "{{ .Env.GITHUB_REPO_OWNER }}"
     name: "{{ .Env.GITHUB_REPO_NAME }}"
   draft: false
-  prerelease: auto
+  # Fork: 版本号形如 0.2.26-link.N，auto 会把它标成预发布，导致 /releases/latest 与在线更新查不到
+  prerelease: false
   name_template: "Sub2API {{.Version}} (Simple)"
   # 跳过上传二进制包
   skip_upload: true
