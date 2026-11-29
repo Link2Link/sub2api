@@ -20,3 +20,7 @@ backend/migrations/*.sql text eol=lf
 
 # Dockerfile
 Dockerfile text eol=lf
+
+# Fork 维护：合并上游 (upstream-main) 时，VERSION 双方都改动则固定保留本仓库版本
+# 每个克隆需执行一次：git config merge.ours.driver true
+backend/cmd/server/VERSION merge=ours
