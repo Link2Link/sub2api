@@ -4,6 +4,7 @@
  */
 
 import { apiClient } from '../client'
+import type { AntigravityQuotaGroup } from '@/types'
 
 export type Provider =
   | 'openai'
@@ -49,6 +50,7 @@ export interface MonitorQuotaSnapshot {
   source: string
   success: boolean
   tiers?: MonitorQuotaTier[]
+  antigravity_quota_groups?: AntigravityQuotaGroup[]
   balance?: number | null
   balances?: MonitorBalance[]
   currency?: string
@@ -98,7 +100,7 @@ export interface ChannelMonitor {
   body_override: Record<string, unknown> | null
   /** 检测模式：probe（默认）/ quota / quota_probe */
   check_mode: CheckMode
-  /** 配额模式关联的账号 ID；探活模式为 null */
+  /** 配额查询和 Antigravity 探活所用的账号 ID */
   account_id: number | null
   /** 主模型最近一次配额快照（配额模式；无历史时为 null） */
   latest_quota?: MonitorQuotaSnapshot | null
@@ -130,13 +132,13 @@ export interface CreateParams {
   name: string
   provider: Provider
   api_mode?: APIMode
-  /** 探活模式必填（可含路径前缀的 HTTPS base URL）；quota 模式可留空 */
+  /** 端点探活使用的 HTTPS base URL，可含路径前缀。配额查询和 Antigravity 探活可留空 */
   endpoint: string
-  /** 探活模式必填；quota 模式可留空 */
+  /** 端点探活使用的 API Key。配额查询和 Antigravity 探活可留空 */
   api_key: string
-  /** 缺省 probe；antigravity 仅支持 quota */
+  /** 缺省 probe */
   check_mode?: CheckMode
-  /** 配额模式必填：数据源账号（provider 需与账号平台一致）。
+  /** 配额查询和 Antigravity 探活必填，账号平台必须与 provider 一致。
    * update 语义：>0=换绑，0=解绑（切回 probe 模式时前端发 0 清空存量关联）；
    * create 绝不发 0——后端会把 0 存成 &0 触发外键违约。 */
   account_id?: number | null

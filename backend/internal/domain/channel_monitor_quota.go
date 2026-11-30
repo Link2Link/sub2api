@@ -37,6 +37,21 @@ type MonitorQuotaTier struct {
 	ResetAt     string  `json:"reset_at,omitempty"` // RFC3339；未知时留空
 }
 
+// AntigravityQuotaGroup is a group of Antigravity models that share their quota windows.
+type AntigravityQuotaGroup struct {
+	Key         string                    `json:"key"` // bucket prefix, e.g. "gemini" or "3p"
+	Name        string                    `json:"name"`
+	Description string                    `json:"description,omitempty"`
+	Windows     []*AntigravityQuotaWindow `json:"windows"`
+}
+
+// AntigravityQuotaWindow is one window ("5h" or "weekly") of an Antigravity quota group.
+type AntigravityQuotaWindow struct {
+	Window      string     `json:"window"`
+	Utilization float64    `json:"utilization"` // used percentage, 0-100
+	ResetsAt    *time.Time `json:"resets_at"`
+}
+
 // MonitorQuotaSnapshot 一次配额查询的完整快照。
 //
 // Source 取值：
@@ -44,13 +59,15 @@ type MonitorQuotaTier struct {
 //   - "cn_quota"   国产 Coding Plan（CNProviderQuotaService.QueryUsage）
 //   - "cn_balance" 国产按量付费余额（CNProviderBalanceService.QueryBalance）
 type MonitorQuotaSnapshot struct {
-	Source    string             `json:"source"`
-	Success   bool               `json:"success"`
-	Tiers     []MonitorQuotaTier `json:"tiers,omitempty"`
-	Balance   *float64           `json:"balance,omitempty"`    // cn_balance 主余额
-	Balances  []MonitorBalance   `json:"balances,omitempty"`   // 多币种余额（如 DeepSeek CNY+USD）
-	Currency  string             `json:"currency,omitempty"`   // 主余额币种
-	PlanLevel string             `json:"plan_level,omitempty"` // 套餐等级（如智谱 level）
+	Source  string             `json:"source"`
+	Success bool               `json:"success"`
+	Tiers   []MonitorQuotaTier `json:"tiers,omitempty"`
+	// Shared windows for display. Tiers retain the observations used by monitor health checks.
+	AntigravityQuotaGroups []*AntigravityQuotaGroup `json:"antigravity_quota_groups,omitempty"`
+	Balance                *float64                 `json:"balance,omitempty"`    // cn_balance 主余额
+	Balances               []MonitorBalance         `json:"balances,omitempty"`   // 多币种余额（如 DeepSeek CNY+USD）
+	Currency               string                   `json:"currency,omitempty"`   // 主余额币种
+	PlanLevel              string                   `json:"plan_level,omitempty"` // 套餐等级（如智谱 level）
 	// BalanceLow 余额低于阈值或账号被上游标记不可用（仅 cn_balance 来源）。
 	// 抓取器按 Gateway.CNProviders.BalanceThreshold 判定，口径与账号停调
 	// （CNProviderBalanceCheckService.checkOne）一致：任一币种达标即健康。

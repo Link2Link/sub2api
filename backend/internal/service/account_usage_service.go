@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	httppool "github.com/Wei-Shaw/sub2api/internal/pkg/httpclient"
 	openaipkg "github.com/Wei-Shaw/sub2api/internal/pkg/openai"
@@ -176,20 +177,8 @@ type UsageProgress struct {
 	LimitRequests      int64        `json:"limit_requests,omitempty"`
 }
 
-// AntigravityQuotaGroup is a group of Antigravity models that share their quota windows.
-type AntigravityQuotaGroup struct {
-	Key         string                    `json:"key"` // bucket prefix, e.g. "gemini" or "3p"
-	Name        string                    `json:"name"`
-	Description string                    `json:"description,omitempty"`
-	Windows     []*AntigravityQuotaWindow `json:"windows"`
-}
-
-// AntigravityQuotaWindow is one window ("5h" or "weekly") of an Antigravity quota group.
-type AntigravityQuotaWindow struct {
-	Window      string     `json:"window"`
-	Utilization float64    `json:"utilization"` // used percentage, 0-100
-	ResetsAt    *time.Time `json:"resets_at"`
-}
+type AntigravityQuotaGroup = domain.AntigravityQuotaGroup
+type AntigravityQuotaWindow = domain.AntigravityQuotaWindow
 
 // AntigravityModelQuota Antigravity 单个模型的配额信息
 type AntigravityModelQuota struct {

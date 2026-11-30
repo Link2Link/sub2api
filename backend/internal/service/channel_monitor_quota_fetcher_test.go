@@ -144,6 +144,24 @@ func TestQuotaFetcher_OverseasAccountUsesUsageService(t *testing.T) {
 	require.Equal(t, 0, cnQuota.calls)
 }
 
+func TestQuotaFetcher_AntigravityIncludesSharedDisplayWindows(t *testing.T) {
+	fetcher, usage, _, _, accounts := newQuotaFetcherTestSetup(t)
+	accounts.accounts[19] = &Account{ID: 19, Platform: domain.PlatformAntigravity}
+	usage.usage = &UsageInfo{
+		AntigravityQuotaGroups: buildAntigravityQuotaGroups(quotaSummaryFixture()),
+		AntigravityQuota: map[string]*AntigravityModelQuota{
+			"gemini-4-neon-high":  {Utilization: 96},
+			"gemini-4-neon-xhigh": {Utilization: 96},
+		},
+	}
+	snapshot := fetcher.Fetch(context.Background(), 19)
+	require.True(t, snapshot.Success)
+	require.Equal(t, usage.usage.AntigravityQuotaGroups, snapshot.AntigravityQuotaGroups)
+	require.Len(t, snapshot.AntigravityQuotaGroups, 2)
+	require.Len(t, snapshot.Tiers, 2)
+	require.Equal(t, MonitorStatusDegraded, deriveQuotaCheckResult(snapshot, "quota", time.Now()).Status)
+}
+
 func TestQuotaFetcher_CodingPlanAccountUsesCNQuota(t *testing.T) {
 	fetcher, _, cnQuota, cnBalance, accounts := newQuotaFetcherTestSetup(t)
 	accounts.accounts[9] = &Account{

@@ -66,6 +66,59 @@ describe('MonitorQuotaView', () => {
     expect(html).toContain('bg-red-500')
   })
 
+  it('prefers the real Antigravity windows, including the separate Argon pool', () => {
+    const reset = '2026-11-30T19:00:00Z'
+    const wrapper = mount(MonitorQuotaView, {
+      props: {
+        provider: 'antigravity',
+        snapshot: makeSnapshot({
+          tiers: [{ window: '5h', used_percent: 51 }, { window: 'total', label: 'gemini-4-neon-high', used_percent: 51 }],
+          antigravity_quota_groups: [
+            { key: 'gemini', name: 'Gemini Models', windows: [
+              { window: '5h', utilization: 51, resets_at: reset },
+              { window: 'weekly', utilization: 85, resets_at: reset },
+            ] },
+            { key: '3p', name: 'Claude and GPT', windows: [
+              { window: '5h', utilization: 0, resets_at: null },
+              { window: 'weekly', utilization: 24, resets_at: reset },
+            ] },
+            { key: 'gemini-argon-wtu', name: 'Gemini Argon', windows: [
+              { window: 'weekly', utilization: 85, resets_at: reset },
+            ] },
+          ],
+        }),
+      },
+    })
+    const bars = wrapper.findAllComponents({ name: 'UsageProgressBar' })
+    expect(bars.map(bar => [bar.props('label'), bar.props('utilization'), bar.props('resetsAt')])).toEqual([
+      ['admin.accounts.usageWindow.antigravityGemini5h', 51, reset],
+      ['admin.accounts.usageWindow.antigravityGeminiWeekly', 85, reset],
+      ['admin.accounts.usageWindow.antigravityOther5h', 0, null],
+      ['admin.accounts.usageWindow.antigravityOtherWeekly', 24, reset],
+      ['admin.accounts.usageWindow.antigravityArgonWeekly', 85, reset],
+    ])
+  })
+
+  it('compacts legacy Antigravity model observations only when family, usage and reset match', async () => {
+    const reset = '2026-11-30T19:00:00Z'
+    const snapshot = makeSnapshot({ tiers: [
+      { window: '5h', used_percent: 51 },
+      { window: 'total', label: 'gemini-4-neon-high', used_percent: 51, reset_at: reset },
+      { window: 'total', label: 'gemini-4-neon-low', used_percent: 51, reset_at: reset },
+      { window: 'total', label: 'gemini-4-neon-medium', used_percent: 51, reset_at: '2026-11-30T19:05:00Z' },
+      { window: 'total', label: 'gemini-4-hydrogen', used_percent: 68, reset_at: reset },
+      { window: 'total', label: 'gemini-4-argon', used_percent: 51, reset_at: reset },
+      { window: 'total', label: 'claude-sonnet', used_percent: 51, reset_at: reset },
+    ] })
+    const wrapper = mount(MonitorQuotaView, { props: { provider: 'antigravity', snapshot } })
+    const rows = wrapper.findAll('[data-testid="monitor-quota-tier"]')
+    expect(rows).toHaveLength(5)
+    expect(rows[0].text()).toContain('Gemini')
+    expect(rows[0].attributes('title')).toContain('gemini-4-neon-low')
+    await wrapper.setProps({ provider: 'gemini' })
+    expect(wrapper.findAll('[data-testid="monitor-quota-tier"]')).toHaveLength(7)
+  })
+
   it('clamps the tier bar width into 0-100', () => {
     const wrapper = mount(MonitorQuotaView, {
       props: {

@@ -22,6 +22,7 @@ export const PROVIDER_OPENCODE_GO: Provider = 'opencode_go'
 
 export const DEFAULT_GROK_ENDPOINT = 'https://api.x.ai'
 export const DEFAULT_GROK_MODEL = 'grok-4.5'
+export const DEFAULT_ANTIGRAVITY_MODEL = 'claude-sonnet-4-6'
 
 /** 国产 provider 的官方 endpoint（探活模式预填；配额模式可留空）。 */
 export const DEFAULT_KIMI_ENDPOINT = 'https://api.moonshot.cn'
@@ -49,9 +50,6 @@ export const PROVIDERS: readonly Provider[] = [
   PROVIDER_MINIMAX,
   PROVIDER_OPENCODE_GO,
 ]
-
-/** 仅支持配额模式（无探活 adapter）的 provider。 */
-export const QUOTA_ONLY_PROVIDERS: readonly Provider[] = [PROVIDER_ANTIGRAVITY]
 
 export const CHECK_MODES: readonly CheckMode[] = [
   CHECK_MODE_PROBE,

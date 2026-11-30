@@ -299,22 +299,29 @@ func TestValidateCreateParams_CheckModeMatrix(t *testing.T) {
 			wantErr: ErrChannelMonitorInvalidEndpoint,
 		},
 		{
-			name: "antigravity probe unsupported",
+			// antigravity 探活凭据来自关联账号：不要求 endpoint/api_key。
+			name: "antigravity probe needs only linked account",
 			params: ChannelMonitorCreateParams{
 				Provider: MonitorProviderAntigravity, CheckMode: MonitorCheckModeProbe,
-				Endpoint: "https://example.com", APIKey: "k",
 				IntervalSeconds: 60, AccountID: &accountID, PrimaryModel: "gemini-3-pro",
 			},
-			wantErr: ErrChannelMonitorInvalidCheckMode,
+			wantErr: nil,
 		},
 		{
-			name: "antigravity quota_probe unsupported",
+			name: "antigravity probe requires linked account",
+			params: ChannelMonitorCreateParams{
+				Provider: MonitorProviderAntigravity, CheckMode: MonitorCheckModeProbe,
+				IntervalSeconds: 60, PrimaryModel: "gemini-3-pro",
+			},
+			wantErr: ErrChannelMonitorAccountRequired,
+		},
+		{
+			name: "antigravity quota_probe needs only linked account",
 			params: ChannelMonitorCreateParams{
 				Provider: MonitorProviderAntigravity, CheckMode: MonitorCheckModeQuotaProbe,
-				Endpoint: "https://example.com", APIKey: "k",
-				IntervalSeconds: 60, AccountID: &accountID, PrimaryModel: "gemini-3-pro",
+				IntervalSeconds: 60, AccountID: &accountID,
 			},
-			wantErr: ErrChannelMonitorInvalidCheckMode,
+			wantErr: nil, // primary_model 默认 MonitorDefaultAntigravityModel
 		},
 		{
 			name: "unknown mode rejected",
@@ -362,15 +369,20 @@ func TestNormalizeMonitorPrimaryModel_QuotaDefault(t *testing.T) {
 	require.Equal(t, MonitorDefaultGrokModel, normalizeMonitorPrimaryModel(MonitorProviderGrok, MonitorCheckModeQuotaProbe, ""))
 	// 探活模式沿用原语义：其余必填（空串报错在 validateCreateParams）。
 	require.Equal(t, "kimi-k2", normalizeMonitorPrimaryModel(MonitorProviderKimi, MonitorCheckModeQuotaProbe, "kimi-k2"))
+	// antigravity 探活默认账号测试模型；纯 quota 仍占位 "quota"。
+	require.Equal(t, MonitorDefaultAntigravityModel, normalizeMonitorPrimaryModel(MonitorProviderAntigravity, MonitorCheckModeProbe, ""))
+	require.Equal(t, MonitorDefaultAntigravityModel, normalizeMonitorPrimaryModel(MonitorProviderAntigravity, MonitorCheckModeQuotaProbe, " "))
+	require.Equal(t, "gemini-3-flash", normalizeMonitorPrimaryModel(MonitorProviderAntigravity, MonitorCheckModeProbe, "gemini-3-flash"))
 }
 
 func TestProviderProbeCapabilityMatrix(t *testing.T) {
-	require.False(t, providerSupportsProbe(MonitorProviderAntigravity))
 	for _, p := range []string{
 		MonitorProviderOpenAI, MonitorProviderAnthropic, MonitorProviderGemini,
-		MonitorProviderGrok, MonitorProviderKimi, MonitorProviderZhipu, MonitorProviderDeepseek,
+		MonitorProviderGrok, MonitorProviderAntigravity,
+		MonitorProviderKimi, MonitorProviderZhipu, MonitorProviderDeepseek,
 	} {
 		require.True(t, providerSupportsProbe(p), p)
+		require.Equal(t, p == MonitorProviderAntigravity, providerProbesViaAccount(p), p)
 	}
 	for _, p := range []string{
 		MonitorProviderOpenAI, MonitorProviderAnthropic, MonitorProviderGemini,
@@ -390,14 +402,14 @@ func TestValidateLinkedAccount_Matrix(t *testing.T) {
 	}, nil)
 	svc.SetQuotaFetcher(fetcher)
 
-	require.NoError(t, svc.validateLinkedAccount(context.Background(), MonitorProviderKimi, nil))
-	require.NoError(t, svc.validateLinkedAccount(context.Background(), MonitorProviderKimi, int64Ptr(0)))
-	require.NoError(t, svc.validateLinkedAccount(context.Background(), MonitorProviderKimi, int64Ptr(1)))
-	require.ErrorIs(t, svc.validateLinkedAccount(context.Background(), MonitorProviderZhipu, int64Ptr(1)), ErrChannelMonitorProviderIncompatible)
-	require.ErrorIs(t, svc.validateLinkedAccount(context.Background(), MonitorProviderKimi, int64Ptr(404)), ErrChannelMonitorAccountRequired)
+	require.NoError(t, svc.validateLinkedAccount(context.Background(), MonitorProviderKimi, MonitorCheckModeQuota, nil))
+	require.NoError(t, svc.validateLinkedAccount(context.Background(), MonitorProviderKimi, MonitorCheckModeQuota, int64Ptr(0)))
+	require.NoError(t, svc.validateLinkedAccount(context.Background(), MonitorProviderKimi, MonitorCheckModeQuota, int64Ptr(1)))
+	require.ErrorIs(t, svc.validateLinkedAccount(context.Background(), MonitorProviderZhipu, MonitorCheckModeQuota, int64Ptr(1)), ErrChannelMonitorProviderIncompatible)
+	require.ErrorIs(t, svc.validateLinkedAccount(context.Background(), MonitorProviderKimi, MonitorCheckModeQuota, int64Ptr(404)), ErrChannelMonitorAccountRequired)
 
 	noFetcher := NewChannelMonitorService(nil, nil)
-	require.ErrorIs(t, noFetcher.validateLinkedAccount(context.Background(), MonitorProviderKimi, int64Ptr(1)), ErrChannelMonitorAccountRequired)
+	require.ErrorIs(t, noFetcher.validateLinkedAccount(context.Background(), MonitorProviderKimi, MonitorCheckModeQuota, int64Ptr(1)), ErrChannelMonitorAccountRequired)
 }
 
 func TestRevalidateLinkedAccount_QuotaErrorsProbeUnbinds(t *testing.T) {
@@ -540,7 +552,7 @@ func TestValidateLinkedAccount_CapabilityRejected(t *testing.T) {
 		1: {ID: 1, Platform: domain.PlatformDeepseek, Credentials: map[string]any{"account_mode": AccountModeCoding}},
 	}, nil))
 
-	err := svc.validateLinkedAccount(context.Background(), MonitorProviderDeepseek, int64Ptr(1))
+	err := svc.validateLinkedAccount(context.Background(), MonitorProviderDeepseek, MonitorCheckModeQuota, int64Ptr(1))
 	require.ErrorIs(t, err, ErrChannelMonitorAccountNotSupportable)
 }
 
@@ -559,7 +571,7 @@ func TestRevalidateLinkedAccount_Capability(t *testing.T) {
 	require.Nil(t, probe.AccountID, "probe mode should silently unbind unusable account")
 }
 
-// provider-only 更新不得绕过 provider × check_mode 组合校验。
+// provider-only 更新不得绕过 provider × check_mode × 字段组合校验。
 func TestApplyMonitorUpdate_ProviderOnlyRevalidatesCheckMode(t *testing.T) {
 	probeKimi := func() *ChannelMonitor {
 		return &ChannelMonitor{
@@ -569,22 +581,33 @@ func TestApplyMonitorUpdate_ProviderOnlyRevalidatesCheckMode(t *testing.T) {
 		}
 	}
 
+	// antigravity 探活凭据来自关联账号：provider-only 切换缺账号必须被拦下。
 	provider := MonitorProviderAntigravity
 	err := applyMonitorUpdate(probeKimi(), ChannelMonitorUpdateParams{Provider: &provider})
+	require.ErrorIs(t, err, ErrChannelMonitorAccountRequired)
+
+	// 非法 check_mode 仍被组合校验拦下。
+	err = applyMonitorUpdate(probeKimi(), ChannelMonitorUpdateParams{CheckMode: strPtr("auto")})
 	require.ErrorIs(t, err, ErrChannelMonitorInvalidCheckMode)
 
-	// 带上 check_mode/account_id 的完整切换合法。
+	// 带上 check_mode/account_id 的完整切换合法（quota 与 probe 均可）。
 	accountID := int64(3)
 	err = applyMonitorUpdate(probeKimi(), ChannelMonitorUpdateParams{
 		Provider: &provider, CheckMode: strPtr(MonitorCheckModeQuota), AccountID: &accountID,
 	})
 	require.NoError(t, err)
+	switched := probeKimi()
+	emptyEndpoint := ""
+	err = applyMonitorUpdate(switched, ChannelMonitorUpdateParams{
+		Provider: &provider, AccountID: &accountID, Endpoint: &emptyEndpoint,
+	})
+	require.NoError(t, err, "antigravity probe needs no endpoint")
+	require.Equal(t, MonitorCheckModeProbe, switched.CheckMode)
 
-	// 存量非法行（antigravity+probe）仅改名/停用不被砖化。
+	// 存量缺账号的 antigravity 行（账号被删后 FK 置空）仅改名/停用不被砖化。
 	legacy := &ChannelMonitor{
 		Provider: MonitorProviderAntigravity, APIMode: MonitorAPIModeChatCompletions,
-		Endpoint: "https://example.com", PrimaryModel: "gemini-3-pro",
-		CheckMode: MonitorCheckModeProbe,
+		PrimaryModel: "gemini-3-pro", CheckMode: MonitorCheckModeProbe,
 	}
 	newName := "renamed"
 	require.NoError(t, applyMonitorUpdate(legacy, ChannelMonitorUpdateParams{Name: &newName}))

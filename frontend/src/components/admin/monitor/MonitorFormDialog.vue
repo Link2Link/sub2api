@@ -21,8 +21,7 @@
             type="button"
             :data-testid="`monitor-check-mode-${opt.value}`"
             :aria-pressed="form.check_mode === opt.value"
-            :disabled="opt.disabled"
-            class="rounded-lg border-2 px-3 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+            class="rounded-lg border-2 px-3 py-2 text-left transition-colors"
             :class="checkModeButtonClass(opt.value)"
             @click="selectCheckMode(opt.value)"
           >
@@ -51,8 +50,8 @@
         </div>
       </div>
 
-      <!-- 配额模式数据源：关联账号（复用账号侧用量/余额服务） -->
-      <div v-if="usesQuotaMode">
+      <!-- 配额查询与 Antigravity 探活均使用关联账号。 -->
+      <div v-if="needsAccount">
         <label class="input-label">
           {{ t('admin.channelMonitor.form.linkedAccount') }} <span class="text-red-500">*</span>
         </label>
@@ -66,7 +65,7 @@
             @search="onAccountSearch"
           />
         </div>
-        <p class="mt-1 text-xs text-gray-400">{{ t('admin.channelMonitor.form.linkedAccountHint') }}</p>
+        <p class="mt-1 text-xs text-gray-400">{{ accountProbe ? t('admin.channelMonitor.form.antigravityProbeAccountHint') : t('admin.channelMonitor.form.linkedAccountHint') }}</p>
         <p v-if="form.provider === PROVIDER_OPENAI" class="mt-1 text-xs text-amber-600 dark:text-amber-400">
           {{ t('admin.channelMonitor.form.openAIQuotaProbeHint') }}
         </p>
@@ -96,7 +95,7 @@
         </div>
       </div>
 
-      <div v-if="usesProbePart">
+      <div v-if="usesEndpointProbe">
         <label class="input-label">{{ t('admin.channelMonitor.form.endpoint') }} <span class="text-red-500">*</span></label>
         <div class="flex gap-2">
           <input v-model="form.endpoint" data-testid="monitor-endpoint" type="text" required class="input flex-1" :placeholder="t('admin.channelMonitor.form.endpointPlaceholder')" />
@@ -106,7 +105,7 @@
         </div>
       </div>
 
-      <div v-if="usesProbePart">
+      <div v-if="usesEndpointProbe">
         <label class="input-label">
           {{ t('admin.channelMonitor.form.apiKey') }}<span v-if="!editing" class="text-red-500"> *</span>
         </label>
@@ -171,7 +170,7 @@
       </div>
 
       <!-- 高级设置区：请求模板 + 自定义 headers/body（仅探活模式有意义） -->
-      <details v-if="usesProbePart" class="rounded-lg border border-gray-200 bg-gray-50/50 p-3 dark:border-dark-700 dark:bg-dark-900/30">
+      <details v-if="usesEndpointProbe" class="rounded-lg border border-gray-200 bg-gray-50/50 p-3 dark:border-dark-700 dark:bg-dark-900/30">
         <summary class="cursor-pointer text-sm font-medium text-gray-700 dark:text-gray-300">
           {{ t('admin.channelMonitor.advanced.section') }}
         </summary>
@@ -278,6 +277,7 @@ import {
   CHECK_MODE_QUOTA_PROBE,
   DEFAULT_GROK_ENDPOINT,
   DEFAULT_GROK_MODEL,
+  DEFAULT_ANTIGRAVITY_MODEL,
   DEFAULT_KIMI_ENDPOINT,
   DEFAULT_ZHIPU_ENDPOINT,
   DEFAULT_DEEPSEEK_ENDPOINT,
@@ -359,9 +359,10 @@ const form = reactive<MonitorForm>({
   body_override: null,
 })
 
-// quota / quota_probe 需要关联账号；probe / quota_probe 需要探活字段。
-const usesQuotaMode = computed(() => form.check_mode !== CHECK_MODE_PROBE)
 const usesProbePart = computed(() => form.check_mode !== CHECK_MODE_QUOTA)
+const accountProbe = computed(() => usesProbePart.value && form.provider === PROVIDER_ANTIGRAVITY)
+const needsAccount = computed(() => form.check_mode !== CHECK_MODE_PROBE || accountProbe.value)
+const usesEndpointProbe = computed(() => usesProbePart.value && !accountProbe.value)
 
 // jitter 上限与后端校验一致：interval - jitter 不得低于最小检测间隔 15 秒。
 const maxJitterSeconds = computed<number>(() => Math.max(0, (form.interval_seconds || 0) - 15))
@@ -494,7 +495,6 @@ interface CheckModeOption {
   value: CheckMode
   label: string
   hint: string
-  disabled: boolean
 }
 
 const checkModeOptions = computed<CheckModeOption[]>(() => [
@@ -502,21 +502,16 @@ const checkModeOptions = computed<CheckModeOption[]>(() => [
     value: CHECK_MODE_PROBE,
     label: t('admin.channelMonitor.form.checkModeProbe'),
     hint: t('admin.channelMonitor.form.checkModeProbeHint'),
-    // antigravity 无探活 adapter，仅配额模式。
-    disabled: form.provider === PROVIDER_ANTIGRAVITY,
   },
   {
     value: CHECK_MODE_QUOTA,
     label: t('admin.channelMonitor.form.checkModeQuota'),
     hint: t('admin.channelMonitor.form.checkModeQuotaHint'),
-    disabled: false,
   },
   {
     value: CHECK_MODE_QUOTA_PROBE,
     label: t('admin.channelMonitor.form.checkModeQuotaProbe'),
     hint: t('admin.channelMonitor.form.checkModeQuotaProbeHint'),
-    // antigravity 无探活 adapter，只支持配额模式。
-    disabled: form.provider === PROVIDER_ANTIGRAVITY,
   },
 ])
 
@@ -529,14 +524,21 @@ function checkModeButtonClass(mode: CheckMode): string {
 }
 
 function selectCheckMode(mode: CheckMode) {
-  if (checkModeOptions.value.find((opt) => opt.value === mode)?.disabled) return
+  if (form.check_mode === CHECK_MODE_QUOTA && mode !== CHECK_MODE_QUOTA && form.primary_model.trim() === 'quota') {
+    form.primary_model = ''
+  }
   form.check_mode = mode
-  if (!usesQuotaMode.value) form.account_id = null
+  if (accountProbe.value && !form.primary_model.trim()) form.primary_model = DEFAULT_ANTIGRAVITY_MODEL
+  if (!needsAccount.value || (accountProbe.value && selectedAccount.value && selectedAccount.value.type !== 'oauth')) {
+    form.account_id = null
+    pinnedAccount.value = null
+  }
 }
 
 // --- 关联账号选择器 ---
 
 interface LinkedAccount {
+  type?: string
   id: number
   name: string
 }
@@ -549,6 +551,7 @@ const accountSearchQuery = ref('')
 const accountHydrationFailed = ref(false)
 // 固定选项：已绑定/已选中但不在当前结果页里的账号，保证搜索后 label 仍可见。
 const pinnedAccount = ref<LinkedAccount | null>(null)
+const selectedAccount = computed(() => linkedAccounts.value.find((a) => a.id === form.account_id) ?? pinnedAccount.value)
 let accountSearchSeq = 0
 let accountSearchAbort: AbortController | null = null
 const hydrationAttempted = new Set<number>()
@@ -587,7 +590,7 @@ const accountSelectValue = computed<string>({
 // seq + abort 防止快速切换 provider / 连续输入时乱序响应覆盖新结果。
 // 失败不阻塞表单：下拉为空 + 空态提示。
 async function loadLinkedAccounts(search = '') {
-  if (!usesQuotaMode.value || !props.show) return
+  if (!needsAccount.value || !props.show) return
   accountSearchQuery.value = search
   const seq = ++accountSearchSeq
   accountSearchAbort?.abort()
@@ -598,11 +601,11 @@ async function loadLinkedAccounts(search = '') {
     const res = await adminAPI.accounts.list(
       1,
       50,
-      { platform: form.provider, ...(search ? { search } : {}) },
+      { platform: form.provider, ...(accountProbe.value ? { type: 'oauth' as const } : {}), ...(search ? { search } : {}) },
       { signal: controller.signal },
     )
     if (seq !== accountSearchSeq) return
-    linkedAccounts.value = (res.items || []).map((a) => ({ id: a.id, name: a.name }))
+    linkedAccounts.value = (res.items || []).map((a) => ({ id: a.id, name: a.name, type: a.type }))
     await ensureSelectedAccountHydrated()
   } catch (err: unknown) {
     if (controller.signal.aborted) return
@@ -618,20 +621,20 @@ async function loadLinkedAccounts(search = '') {
 // 失配时才清空绑定（带可见提示），否则绑定只在用户显式切换 provider 时清空。
 async function ensureSelectedAccountHydrated() {
   const id = form.account_id
-  if (id == null || !usesQuotaMode.value) return
+  if (id == null || !needsAccount.value) return
   if (linkedAccounts.value.some((a) => a.id === id) || pinnedAccount.value?.id === id) return
   if (hydrationAttempted.has(id)) return
   hydrationAttempted.add(id)
   try {
     const account = await adminAPI.accounts.getById(id)
     if (form.account_id !== id) return
-    if (String(account.platform) !== form.provider) {
+    if (String(account.platform) !== form.provider || (accountProbe.value && account.type !== 'oauth')) {
       form.account_id = null
       pinnedAccount.value = null
       accountHydrationFailed.value = true
       return
     }
-    pinnedAccount.value = { id: account.id, name: account.name }
+    pinnedAccount.value = { id: account.id, name: account.name, type: account.type }
   } catch {
     if (form.account_id === id) {
       form.account_id = null
@@ -679,25 +682,14 @@ function selectProvider(provider: Provider) {
   form.account_id = null
   pinnedAccount.value = null
   accountHydrationFailed.value = false
-  // antigravity 仅配额模式：切到它时强制 quota（checkModeOptions 同步禁用其余项）。
-  if (provider === PROVIDER_ANTIGRAVITY && form.check_mode !== CHECK_MODE_QUOTA) {
-    form.check_mode = CHECK_MODE_QUOTA
-  }
-  // 对称还原：从 antigravity 切走时撤掉强制 quota，否则编辑存量 antigravity
-  // 监控换平台后仍停留在 quota（目标平台未必支持），update 会携带残留配置。
-  // 同步清掉 quota 占位模型（loadFromMonitor 回填的 'quota'），否则切回
-  // probe 后拿 'quota' 当探活模型（与离开 grok 清 DEFAULT_GROK_MODEL 同理）。
-  if (previousProvider === PROVIDER_ANTIGRAVITY && form.check_mode === CHECK_MODE_QUOTA) {
-    form.check_mode = CHECK_MODE_PROBE
-    if (form.primary_model.trim() === 'quota') form.primary_model = ''
-  }
+  if (clearGrokModel || (previousProvider === PROVIDER_ANTIGRAVITY && form.primary_model === DEFAULT_ANTIGRAVITY_MODEL)) form.primary_model = ''
   if (provider === PROVIDER_GROK) {
     if (!form.endpoint.trim()) form.endpoint = DEFAULT_GROK_ENDPOINT
     if (!form.primary_model.trim()) form.primary_model = DEFAULT_GROK_MODEL
     return
   }
   if (clearGrokEndpoint || clearPrevDefaultEndpoint) form.endpoint = ''
-  if (clearGrokModel) form.primary_model = ''
+  if (accountProbe.value && !form.primary_model.trim()) form.primary_model = DEFAULT_ANTIGRAVITY_MODEL
   const defaultEndpoint = PROVIDER_DEFAULT_ENDPOINTS[provider]
   if (defaultEndpoint && !form.endpoint.trim()) form.endpoint = defaultEndpoint
 }
@@ -821,19 +813,19 @@ function buildPayload(): CreateParams {
     provider: form.provider,
     api_mode: form.provider === PROVIDER_OPENAI ? form.api_mode : API_MODE_CHAT_COMPLETIONS,
     check_mode: form.check_mode,
-    account_id: usesQuotaMode.value ? form.account_id : null,
-    endpoint: usesProbePart.value ? form.endpoint.trim() : '',
-    api_key: usesProbePart.value ? form.api_key.trim() : '',
+    account_id: needsAccount.value ? form.account_id : null,
+    endpoint: usesEndpointProbe.value ? form.endpoint.trim() : '',
+    api_key: usesEndpointProbe.value ? form.api_key.trim() : '',
     primary_model: usesProbePart.value ? form.primary_model.trim() : 'quota',
     extra_models: usesProbePart.value ? form.extra_models : [],
     group_name: form.group_name.trim(),
     enabled: form.enabled,
     interval_seconds: form.interval_seconds,
     jitter_seconds: form.jitter_seconds || 0,
-    template_id: usesProbePart.value ? form.template_id : null,
-    extra_headers: form.extra_headers,
-    body_override_mode: form.body_override_mode,
-    body_override: form.body_override,
+    template_id: usesEndpointProbe.value ? form.template_id : null,
+    extra_headers: accountProbe.value ? {} : form.extra_headers,
+    body_override_mode: accountProbe.value ? 'off' : form.body_override_mode,
+    body_override: accountProbe.value ? null : form.body_override,
   }
 }
 
@@ -843,7 +835,7 @@ async function handleSubmit() {
     appStore.showError(t('admin.channelMonitor.nameRequired'))
     return
   }
-  if (usesQuotaMode.value && form.account_id == null) {
+  if (needsAccount.value && form.account_id == null) {
     appStore.showError(t('admin.channelMonitor.linkedAccountRequired'))
     return
   }
@@ -867,7 +859,7 @@ async function handleSubmit() {
       }
       // account_id 同理：probe 模式不带账号，update 发 0 显式解绑存量关联
       // （后端 0=清空、null=不动）。仅 update——create 发 0 会落 &0 触发 FK 违约。
-      if (!usesQuotaMode.value) req.account_id = 0
+      if (!needsAccount.value) req.account_id = 0
       await adminAPI.channelMonitor.update(target.id, req)
       appStore.showSuccess(t('admin.channelMonitor.updateSuccess'))
     } else {

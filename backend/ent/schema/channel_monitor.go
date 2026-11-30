@@ -41,7 +41,8 @@ func (ChannelMonitor) Fields() []ent.Field {
 		//   probe       - LLM 探活（默认，原有行为）
 		//   quota       - 仅查关联账号的用量/余额（零 LLM 成本；endpoint/api_key 可空）
 		//   quota_probe - 探活 + 配额并存（配额快照挂到主模型历史行）
-		// antigravity 无探活 adapter，仅允许 quota。
+		// antigravity 无 endpoint+key 探活 adapter：探活经关联账号走网关测试链路，
+		// 因此任何模式都必须关联账号，endpoint/api_key 存空串。
 		field.String("check_mode").
 			Default("probe").
 			MaxLen(32).

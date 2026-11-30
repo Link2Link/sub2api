@@ -82,6 +82,10 @@ type ChannelMonitorService struct {
 	// 之后构造，构造参数注入会破坏既有依赖顺序）。nil 时 fail-closed：
 	// 配额模式的检测产出「未配置」错误快照，Create/Update 关联账号直接报错。
 	quotaFetcher *ChannelMonitorQuotaFetcher
+	// accountProber 由 wire 通过 SetAccountProber 注入：antigravity 等没有公开
+	// endpoint+key 接口的平台，探活借关联账号走网关测试链路（OAuth + 协议转换）。
+	// nil 时 fail-closed：这类监控的探活行产出「未配置」错误结果。
+	accountProber monitorAccountProber
 }
 
 const maxChannelMonitorNameRunes = 100
@@ -155,7 +159,7 @@ func (s *ChannelMonitorService) Create(ctx context.Context, p ChannelMonitorCrea
 	if err := validateExtraHeaders(p.ExtraHeaders); err != nil {
 		return nil, err
 	}
-	if err := s.validateLinkedAccount(ctx, p.Provider, p.AccountID); err != nil {
+	if err := s.validateLinkedAccount(ctx, p.Provider, p.CheckMode, p.AccountID); err != nil {
 		return nil, err
 	}
 	checkMode := defaultCheckMode(p.CheckMode)
@@ -308,11 +312,11 @@ func (s *ChannelMonitorService) decryptAPIKeyForDuplicate(source *ChannelMonitor
 			"monitor_id", source.ID, "error", err)
 		return "", ErrChannelMonitorAPIKeyDecryptFailed
 	}
-	// quota 模式明文为空串是合法状态（api_key_encrypted 存的是加密空串）：
-	// 重加密空串即可。若在此报错，克隆出的配额监控会被 runner 当作
-	// 解密失败而 Unschedule，静默停摆。
+	// quota 模式 / 账号探活型 provider 明文为空串是合法状态（api_key_encrypted
+	// 存的是加密空串）：重加密空串即可。若在此报错，克隆出的监控会被 runner
+	// 当作解密失败而 Unschedule，静默停摆。
 	if strings.TrimSpace(plain) == "" {
-		if monitorCheckModeUsesQuota(defaultCheckMode(source.CheckMode)) {
+		if monitorRequiresLinkedAccount(source.Provider, defaultCheckMode(source.CheckMode)) {
 			return "", nil
 		}
 		slog.Warn("channel_monitor: decrypted api key for duplicate is empty",
@@ -368,7 +372,8 @@ func cloneChannelMonitorJSONMap(source map[string]any) (map[string]any, error) {
 
 // validateCreateParams 把 Create 入参的所有校验聚拢为一个函数，避免 Create 主体超过 30 行。
 // 按 check_mode 分支：probe 沿用 endpoint+api_key 必填；quota 只需关联账号；
-// quota_probe 两者皆需。
+// quota_probe 两者皆需。账号探活型 provider（antigravity）探活凭据来自关联账号：
+// 任何模式都只需关联账号，不要求 endpoint/api_key。
 func validateCreateParams(p ChannelMonitorCreateParams) error {
 	if err := validateProvider(p.Provider); err != nil {
 		return err
@@ -386,10 +391,9 @@ func validateCreateParams(p ChannelMonitorCreateParams) error {
 	if err := validateJitter(p.JitterSeconds, p.IntervalSeconds); err != nil {
 		return err
 	}
-	usesQuota := monitorCheckModeUsesQuota(checkMode)
-	// probe 分支（含 quota_probe 的探活部分）仍需 endpoint + api_key；
-	// quota 模式 endpoint/api_key 留空，避免要求用户填无意义的占位值。
-	if checkMode != MonitorCheckModeQuota {
+	// endpoint 探活分支（含 quota_probe 的探活部分）仍需 endpoint + api_key；
+	// quota 模式与账号探活型 provider 的 endpoint/api_key 留空，避免要求用户填无意义的占位值。
+	if monitorUsesEndpointProbe(p.Provider, checkMode) {
 		if err := validateEndpoint(p.Endpoint); err != nil {
 			return err
 		}
@@ -397,7 +401,7 @@ func validateCreateParams(p ChannelMonitorCreateParams) error {
 			return ErrChannelMonitorMissingAPIKey
 		}
 	}
-	if usesQuota && (p.AccountID == nil || *p.AccountID <= 0) {
+	if monitorRequiresLinkedAccount(p.Provider, checkMode) && (p.AccountID == nil || *p.AccountID <= 0) {
 		return ErrChannelMonitorAccountRequired
 	}
 	if normalizeMonitorPrimaryModel(p.Provider, checkMode, p.PrimaryModel) == "" {
@@ -409,7 +413,7 @@ func validateCreateParams(p ChannelMonitorCreateParams) error {
 // validateLinkedAccount 校验关联账号存在、平台与监控 provider 一致、且能充当
 // 配额数据源（能力拦截，见 monitorAccountQuotaCapability）。
 // fetcher 未注入时 fail-closed（拒绝创建配额监控，而不是创建后静默坏）。
-func (s *ChannelMonitorService) validateLinkedAccount(ctx context.Context, provider string, accountID *int64) error {
+func (s *ChannelMonitorService) validateLinkedAccount(ctx context.Context, provider, mode string, accountID *int64) error {
 	if accountID == nil || *accountID <= 0 {
 		return nil
 	}
@@ -420,8 +424,15 @@ func (s *ChannelMonitorService) validateLinkedAccount(ctx context.Context, provi
 	if err != nil || account == nil {
 		return ErrChannelMonitorAccountRequired
 	}
+	return validateMonitorAccount(account, provider, mode)
+}
+
+func validateMonitorAccount(account *Account, provider, mode string) error {
 	if account.Platform != provider {
 		return ErrChannelMonitorProviderIncompatible
+	}
+	if providerProbesViaAccount(provider) && mode != MonitorCheckModeQuota && account.Type != AccountTypeOAuth {
+		return ErrChannelMonitorProbeRequiresOAuth
 	}
 	return monitorAccountQuotaCapability(account)
 }
@@ -469,14 +480,14 @@ func (s *ChannelMonitorService) Update(ctx context.Context, id int64, p ChannelM
 
 // validateMonitorModeFields 校验 check_mode 与其它字段的组合约束
 // （在 provider/check_mode/account_id/endpoint 全部应用后调用）：
-//   - quota / quota_probe 必须关联账号
-//   - probe / quota_probe 必须持有 endpoint（探活目标）
+//   - quota / quota_probe 必须关联账号；账号探活型 provider（antigravity）任何模式都必须关联账号
+//   - endpoint 探活（probe / quota_probe 且非账号探活型 provider）必须持有 endpoint
 func validateMonitorModeFields(m *ChannelMonitor) error {
 	checkMode := defaultCheckMode(m.CheckMode)
-	if monitorCheckModeUsesQuota(checkMode) && m.AccountID == nil {
+	if monitorRequiresLinkedAccount(m.Provider, checkMode) && m.AccountID == nil {
 		return ErrChannelMonitorAccountRequired
 	}
-	if checkMode != MonitorCheckModeQuota && strings.TrimSpace(m.Endpoint) == "" {
+	if monitorUsesEndpointProbe(m.Provider, checkMode) && strings.TrimSpace(m.Endpoint) == "" {
 		return ErrChannelMonitorInvalidEndpoint
 	}
 	return nil
@@ -484,9 +495,10 @@ func validateMonitorModeFields(m *ChannelMonitor) error {
 
 // validateProbeAPIKey 探活模式（probe / quota_probe）必须持有可用明文 key：
 // 存量密文解密为空串（quota 监控切回探活但未重填 key）时拒绝。
+// 账号探活型 provider 不用 key（凭据来自关联账号），直接放行。
 // 密文损坏的情况交给既有 APIKeyDecryptFailed 链路（Get/RunCheck 会显式报错）。
 func (s *ChannelMonitorService) validateProbeAPIKey(m *ChannelMonitor, newPlainKey string) error {
-	if defaultCheckMode(m.CheckMode) == MonitorCheckModeQuota {
+	if !monitorUsesEndpointProbe(m.Provider, defaultCheckMode(m.CheckMode)) {
 		return nil
 	}
 	if strings.TrimSpace(newPlainKey) != "" {
@@ -507,38 +519,17 @@ func (s *ChannelMonitorService) validateProbeAPIKey(m *ChannelMonitor, newPlainK
 
 // revalidateLinkedAccount 在 provider/check_mode/account_id 任一变化后复核关联账号：
 //   - 账号已被删除或平台失配：probe 模式自动解绑（静默修复），
-//     quota 模式显式报错（配额监控必须有可用数据源）
+//     quota 模式 / 账号探活型 provider 显式报错（必须有可用数据源 / 探活凭据）
 func (s *ChannelMonitorService) revalidateLinkedAccount(ctx context.Context, m *ChannelMonitor) error {
-	usesQuota := monitorCheckModeUsesQuota(defaultCheckMode(m.CheckMode))
+	requiresAccount := monitorRequiresLinkedAccount(m.Provider, defaultCheckMode(m.CheckMode))
 	if m.AccountID == nil {
-		if usesQuota {
+		if requiresAccount {
 			return ErrChannelMonitorAccountRequired
 		}
 		return nil
 	}
-	if s.quotaFetcher == nil {
-		return ErrChannelMonitorAccountRequired
-	}
-	account, err := s.quotaFetcher.LoadAccount(ctx, *m.AccountID)
-	if err != nil || account == nil {
-		if usesQuota {
-			return ErrChannelMonitorAccountRequired
-		}
-		m.AccountID = nil
-		return nil
-	}
-	if account.Platform != m.Provider {
-		if usesQuota {
-			return ErrChannelMonitorProviderIncompatible
-		}
-		m.AccountID = nil
-		return nil
-	}
-	// 能力失配（如 deepseek coding / zhipu payg / API-Key 型海外账号）：
-	// quota 模式显式报错（有该类存量监控时编辑会被拦，出路是换账号或切 probe），
-	// probe 模式账号无用途，静默解绑。
-	if err := monitorAccountQuotaCapability(account); err != nil {
-		if usesQuota {
+	if err := s.validateLinkedAccount(ctx, m.Provider, m.CheckMode, m.AccountID); err != nil {
+		if requiresAccount || s.quotaFetcher == nil {
 			return err
 		}
 		m.AccountID = nil
@@ -615,7 +606,7 @@ func (s *ChannelMonitorService) RunCheck(ctx context.Context, id int64) ([]*Chec
 		return nil, err
 	}
 	checkMode := defaultCheckMode(m.CheckMode)
-	if checkMode != MonitorCheckModeQuota && m.APIKeyDecryptFailed {
+	if monitorUsesEndpointProbe(m.Provider, checkMode) && m.APIKeyDecryptFailed {
 		return nil, ErrChannelMonitorAPIKeyDecryptFailed
 	}
 
@@ -695,7 +686,11 @@ func (s *ChannelMonitorService) persistCheckResults(ctx context.Context, m *Chan
 
 // runChecksConcurrent 对 primary + extra 模型并发执行检测。
 // errgroup 仅用于等待，不传播错误（每个 model 失败都已打包进 CheckResult）。
+// 账号探活型 provider（antigravity）改走关联账号的网关测试链路。
 func (s *ChannelMonitorService) runChecksConcurrent(ctx context.Context, m *ChannelMonitor) []*CheckResult {
+	if providerProbesViaAccount(m.Provider) {
+		return s.runAccountProbeChecks(ctx, m)
+	}
 	models := append([]string{m.PrimaryModel}, m.ExtraModels...)
 	results := make([]*CheckResult, len(models))
 
@@ -741,6 +736,18 @@ func (s *ChannelMonitorService) SetQuotaFetcher(fetcher *ChannelMonitorQuotaFetc
 		return
 	}
 	s.quotaFetcher = fetcher
+}
+
+// SetAccountProber 由 wire 注入账号探活器（AntigravityGatewayService 天然满足）。
+// 传入 nil 接口值或 typed-nil 指针都视为未注入，保持 fail-closed。
+func (s *ChannelMonitorService) SetAccountProber(prober monitorAccountProber) {
+	if s == nil {
+		return
+	}
+	if gw, ok := prober.(*AntigravityGatewayService); ok && gw == nil {
+		prober = nil
+	}
+	s.accountProber = prober
 }
 
 // ListEnabledMonitors 返回所有 enabled=true 的监控（解密后），供 runner 启动时建立任务表。
@@ -925,8 +932,12 @@ func applyMonitorUpdate(existing *ChannelMonitor, p ChannelMonitorUpdateParams) 
 		existing.Endpoint = normalizeEndpoint(*p.Endpoint)
 	}
 	// 模式与字段的组合校验（provider/check_mode/account_id/endpoint 全部应用后）。
-	if err := validateMonitorModeFields(existing); err != nil {
-		return err
+	// 与上方 validateCheckMode 同理只在相关字段变化时复核，存量缺账号的行
+	// （账号被删后 FK 置空）仍可改名/停用。
+	if p.Provider != nil || p.CheckMode != nil || p.AccountID != nil || p.Endpoint != nil {
+		if err := validateMonitorModeFields(existing); err != nil {
+			return err
+		}
 	}
 	if p.PrimaryModel != nil {
 		primaryModel := normalizeMonitorPrimaryModel(existing.Provider, defaultCheckMode(existing.CheckMode), *p.PrimaryModel)
@@ -934,6 +945,8 @@ func applyMonitorUpdate(existing *ChannelMonitor, p ChannelMonitorUpdateParams) 
 			return ErrChannelMonitorMissingPrimaryModel
 		}
 		existing.PrimaryModel = primaryModel
+	} else if providerProbesViaAccount(existing.Provider) && existing.CheckMode != MonitorCheckModeQuota && (existing.PrimaryModel == MonitorDefaultQuotaModel || existing.PrimaryModel == "") {
+		existing.PrimaryModel = MonitorDefaultAntigravityModel
 	} else if providerChanged && existing.Provider == MonitorProviderGrok {
 		existing.PrimaryModel = MonitorDefaultGrokModel
 	}

@@ -103,12 +103,59 @@ func TestUpstreamModelMismatchTreatsGrokBuildRuntimeIDsAsAliases(t *testing.T) {
 	}
 }
 
+func TestUpstreamModelMismatchTreatsThinkingTierVariantsAsBaseModel(t *testing.T) {
+	tests := []struct {
+		name          string
+		sentModel     string
+		responseModel string
+	}{
+		{name: "neon medium", sentModel: "gemini-4-neon-medium", responseModel: "gemini-4-neon"},
+		{name: "neon low", sentModel: "gemini-4-neon-low", responseModel: "gemini-4-neon"},
+		{name: "neon xhigh", sentModel: "gemini-4-neon-xhigh", responseModel: "gemini-4-neon"},
+		{name: "hydrogen high", sentModel: "gemini-4-hydrogen-high", responseModel: "gemini-4-hydrogen"},
+		{name: "flash extra low", sentModel: "gemini-3.8-flash-extra-low", responseModel: "gemini-3.8-flash"},
+		{name: "flash tiered", sentModel: "gemini-3.8-flash-tiered", responseModel: "gemini-3.8-flash"},
+		{name: "claude high", sentModel: "claude-opus-5-5-high", responseModel: "claude-opus-5-5"},
+		{name: "case insensitive", sentModel: "Gemini-4-Neon-MEDIUM", responseModel: "gemini-4-neon"},
+		{name: "same variant", sentModel: "gemini-4-neon-medium", responseModel: "gemini-4-neon-medium"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mismatch := upstreamModelMismatch(tt.sentModel, tt.responseModel)
+
+			require.NotNil(t, mismatch)
+			require.False(t, *mismatch)
+		})
+	}
+}
+
 func TestUpstreamModelMismatchDoesNotCollapseDifferentModels(t *testing.T) {
 	tests := []struct {
 		name          string
 		sentModel     string
 		responseModel string
 	}{
+		{
+			name:          "different thinking tier",
+			sentModel:     "gemini-4-neon-medium",
+			responseModel: "gemini-4-neon-low",
+		},
+		{
+			name:          "different base behind tier suffix",
+			sentModel:     "gemini-4-neon-medium",
+			responseModel: "gemini-4-hydrogen",
+		},
+		{
+			name:          "bare request answered by a tier variant",
+			sentModel:     "gemini-4-neon",
+			responseModel: "gemini-4-neon-medium",
+		},
+		{
+			name:          "extra low is not stripped to an extra base",
+			sentModel:     "gemini-3.8-flash-extra-low",
+			responseModel: "gemini-3.8-flash-extra",
+		},
 		{
 			name:          "different grok versions",
 			sentModel:     "grok-4.5",

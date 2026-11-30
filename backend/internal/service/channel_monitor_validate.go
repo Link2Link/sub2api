@@ -10,7 +10,8 @@ import (
 // 校验失败一律返回 channel_monitor_const.go 中预定义的 Err* 错误，错误信息不含具体 IP/hostname，避免泄露内网拓扑。
 
 // monitorProviders 渠道监控支持的全部 provider（与迁移 226 的 CHECK 约束一致）。
-// 不再以 adapter 表为唯一来源：antigravity 没有探活 adapter，但支持配额模式。
+// 不再以 adapter 表为唯一来源：antigravity 没有 endpoint+key 探活 adapter，
+// 探活改走关联账号（见 providerProbesViaAccount）。
 //
 //nolint:gochecknoglobals // 静态查表，初始化后不变。
 var monitorProviders = map[string]struct{}{
@@ -25,21 +26,6 @@ var monitorProviders = map[string]struct{}{
 	MonitorProviderMiniMax:     {},
 }
 
-// probeCapableProviders 支持探活（probe / quota_probe）的 provider。
-// antigravity 上游无 Chat/Responses 可打（仅 IDE 代理形态），只允许配额模式。
-//
-//nolint:gochecknoglobals // 静态查表，初始化后不变。
-var probeCapableProviders = map[string]struct{}{
-	MonitorProviderOpenAI:    {},
-	MonitorProviderAnthropic: {},
-	MonitorProviderGemini:    {},
-	MonitorProviderGrok:      {},
-	MonitorProviderKimi:      {},
-	MonitorProviderZhipu:     {},
-	MonitorProviderDeepseek:  {},
-	MonitorProviderMiniMax:   {},
-}
-
 // validateProvider 校验 provider 字符串。
 func validateProvider(p string) error {
 	if _, ok := monitorProviders[p]; !ok {
@@ -48,10 +34,27 @@ func validateProvider(p string) error {
 	return nil
 }
 
-// providerSupportsProbe 该 provider 是否注册了探活 adapter（antigravity 为 false）。
+// providerSupportsProbe 该 provider 是否支持探活（probe / quota_probe）。
 func providerSupportsProbe(p string) bool {
-	_, ok := probeCapableProviders[p]
-	return ok
+	_, hasAdapter := providerAdapters[p]
+	return hasAdapter || providerProbesViaAccount(p)
+}
+
+// providerProbesViaAccount 该 provider 的探活是否经关联账号执行（antigravity 为 true）。
+func providerProbesViaAccount(p string) bool {
+	return p == MonitorProviderAntigravity
+}
+
+// monitorRequiresLinkedAccount 该 provider × check_mode 组合是否必须关联账号：
+// 配额模式（quota / quota_probe）需要账号当数据源；账号探活型 provider
+// 在任何模式下都需要账号（探活凭据来自账号）。
+func monitorRequiresLinkedAccount(provider, checkMode string) bool {
+	return monitorCheckModeUsesQuota(checkMode) || providerProbesViaAccount(provider)
+}
+
+// monitorUsesEndpointProbe 该组合是否需要 endpoint + api_key 发探活请求。
+func monitorUsesEndpointProbe(provider, checkMode string) bool {
+	return checkMode != MonitorCheckModeQuota && !providerProbesViaAccount(provider)
 }
 
 // defaultCheckMode 空串归一为 probe，保证存量数据与旧客户端兼容。
@@ -67,12 +70,7 @@ func monitorCheckModeUsesQuota(checkMode string) bool {
 	return checkMode == MonitorCheckModeQuota || checkMode == MonitorCheckModeQuotaProbe
 }
 
-// validateCheckMode 校验 check_mode 与 provider 的组合矩阵：
-//
-//	provider                | probe | quota | quota_probe
-//	------------------------+-------+-------+------------
-//	openai/anthropic/...    |  Y    |  Y    |  Y
-//	antigravity（无 adapter）|  N    |  Y    |  N
+// validateCheckMode 校验平台是否支持所选检测模式。
 func validateCheckMode(provider, checkMode string) error {
 	checkMode = defaultCheckMode(checkMode)
 	switch checkMode {
@@ -195,6 +193,7 @@ func normalizeModels(in []string) []string {
 //     so validateCreateParams / applyMonitorUpdate report
 //     ErrChannelMonitorMissingPrimaryModel instead of probing model="quota"
 //   - Grok probing (probe/quota_probe) defaults to the lightweight check model
+//   - Antigravity probing defaults to the account-test model (claude-sonnet-4-6)
 func normalizeMonitorPrimaryModel(provider, checkMode, model string) string {
 	model = strings.TrimSpace(model)
 	if model == "" && defaultCheckMode(checkMode) == MonitorCheckModeQuota {
@@ -202,6 +201,9 @@ func normalizeMonitorPrimaryModel(provider, checkMode, model string) string {
 	}
 	if model == "" && provider == MonitorProviderGrok {
 		return MonitorDefaultGrokModel
+	}
+	if model == "" && provider == MonitorProviderAntigravity {
+		return MonitorDefaultAntigravityModel
 	}
 	return model
 }

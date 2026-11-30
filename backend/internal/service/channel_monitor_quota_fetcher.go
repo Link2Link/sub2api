@@ -259,11 +259,12 @@ func (f *ChannelMonitorQuotaFetcher) fetchUsage(ctx context.Context, account *Ac
 		}
 	}
 	snapshot := &domain.MonitorQuotaSnapshot{
-		Source:    "usage",
-		Success:   true,
-		PlanLevel: usage.SubscriptionTier,
-		Tiers:     usageQuotaTiers(usage),
-		FetchedAt: now,
+		Source:                 "usage",
+		Success:                true,
+		PlanLevel:              usage.SubscriptionTier,
+		Tiers:                  usageQuotaTiers(usage),
+		AntigravityQuotaGroups: usage.AntigravityQuotaGroups,
+		FetchedAt:              now,
 	}
 	if snapshot.PlanLevel == "" {
 		snapshot.PlanLevel = usage.SubscriptionTierRaw

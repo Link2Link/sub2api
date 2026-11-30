@@ -286,11 +286,35 @@ func upstreamModelsMatchForAudit(sentModel, responseModel string) bool {
 		return true
 	}
 
+	// Antigravity selects the thinking tier through the model id
+	// (gemini-4-neon-medium, claude-opus-5-5-high, gemini-3.8-flash-tiered …),
+	// but the upstream reports the base model (gemini-4-neon) as modelVersion.
+	// Only the sent side is stripped, so a response that declares a different
+	// tier (gemini-4-neon-medium → gemini-4-neon-low) is still a mismatch.
+	if sentBase := stripThinkingTierSuffix(sentModel); sentBase != "" && strings.EqualFold(sentBase, responseModel) {
+		return true
+	}
+
 	// xAI reports the runtime build ID for these supported public aliases.
 	// Canonicalize only for mismatch auditing; keep the raw response model for
 	// observability and for the separate response-model billing safeguards.
 	sentGrokModel := canonicalGrokBuildRuntimeModel(sentModel)
 	return sentGrokModel != "" && sentGrokModel == canonicalGrokBuildRuntimeModel(responseModel)
+}
+
+// stripThinkingTierSuffix removes one trailing thinking-tier suffix
+// (geminiThinkingVariantSuffixes, case-insensitive) from a model id. It returns
+// "" when the model carries no such suffix or nothing would remain.
+func stripThinkingTierSuffix(model string) string {
+	model = strings.TrimSpace(model)
+	// geminiThinkingVariantSuffixes lists -extra-low before -low, so the longer
+	// suffix wins for ids such as gemini-3.8-flash-extra-low.
+	for _, suffix := range geminiThinkingVariantSuffixes {
+		if len(model) > len(suffix) && strings.EqualFold(model[len(model)-len(suffix):], suffix) {
+			return model[:len(model)-len(suffix)]
+		}
+	}
+	return ""
 }
 
 func canonicalGrokBuildRuntimeModel(model string) string {

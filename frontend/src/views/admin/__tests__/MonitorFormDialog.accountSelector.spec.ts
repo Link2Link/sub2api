@@ -309,32 +309,42 @@ describe('MonitorFormDialog linked account selector', () => {
     expect(accountTrigger(wrapper).text()).toContain('linkedAccountPlaceholder')
   })
 
-  // P2-7(b)：antigravity 强制的 quota 在切走时要对称还原，占位模型一并清掉。
-  it('restores probe mode and clears the quota placeholder when switching away from antigravity', async () => {
-    accountsGetById.mockRejectedValue(new Error('gone'))
+  it.each(['probe', 'quota_probe'] as const)('switches an Antigravity quota monitor to %s using its linked account', async (mode) => {
+    accountsGetById.mockResolvedValue({ id: 7, name: 'my OAuth', platform: 'antigravity', type: 'oauth' })
     const wrapper = mountDialog(makeMonitor({
-      provider: 'antigravity',
-      check_mode: 'quota',
-      account_id: 7,
-      endpoint: '',
-      primary_model: 'quota',
+      provider: 'antigravity', check_mode: 'quota', account_id: 7, endpoint: '', primary_model: 'quota',
     }))
     await flushPromises()
-
-    await wrapper.get('[data-testid="monitor-provider-anthropic"]').trigger('click')
+    await wrapper.get(`[data-testid="monitor-check-mode-${mode}"]`).trigger('click')
     await flushPromises()
 
-    // 占位模型已被清空：probe 模式必填校验拦下提交，而不是拿 'quota' 探活。
+    expect(accountTrigger(wrapper).text()).toContain('my OAuth')
+    expect(wrapper.find('[data-testid="monitor-endpoint"]').exists()).toBe(false)
+    expect(wrapper.find('input[type="password"]').exists()).toBe(false)
+    expect(wrapper.find('details').exists()).toBe(false)
+    expect(wrapper.get<HTMLInputElement>('[data-testid="monitor-primary-model"]').element.value).toBe('claude-sonnet-4-6')
+    await wrapper.get('[data-testid="monitor-primary-model"]').setValue('gemini-3-flash')
     await wrapper.get('#channel-monitor-form').trigger('submit')
-    await flushPromises()
-    expect(monitorUpdate).not.toHaveBeenCalled()
-
-    await wrapper.get('[data-testid="monitor-primary-model"]').setValue('claude-sonnet-4-5')
-    await wrapper.get('#channel-monitor-form').trigger('submit')
-    await flushPromises()
     expect(monitorUpdate).toHaveBeenCalledWith(42, expect.objectContaining({
-      check_mode: 'probe',
-      primary_model: 'claude-sonnet-4-5',
+      provider: 'antigravity', check_mode: mode, account_id: 7, endpoint: '', primary_model: 'gemini-3-flash',
+    }))
+  })
+
+  it('requires a linked account when creating an Antigravity probe', async () => {
+    accountsList.mockResolvedValue({ items: [{ id: 7, name: 'my OAuth', platform: 'antigravity', type: 'oauth' }] })
+    const wrapper = mountDialog()
+    await wrapper.get('[data-testid="monitor-provider-antigravity"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="monitor-check-mode-probe"]').attributes('aria-pressed')).toBe('true')
+    expect(accountsList).toHaveBeenCalledWith(1, 50, { platform: 'antigravity', type: 'oauth' }, { signal: expect.any(AbortSignal) })
+    await wrapper.findAll('input[type="text"]')[0].setValue('AG probe')
+    await wrapper.get('#channel-monitor-form').trigger('submit')
+    expect(monitorCreate).not.toHaveBeenCalled()
+    clickOption(await openAccountDropdown(wrapper), 'my OAuth')
+    await nextTick()
+    await wrapper.get('#channel-monitor-form').trigger('submit')
+    expect(monitorCreate).toHaveBeenCalledWith(expect.objectContaining({
+      provider: 'antigravity', check_mode: 'probe', account_id: 7, api_key: '', endpoint: '',
     }))
   })
 

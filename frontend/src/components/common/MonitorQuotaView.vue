@@ -15,10 +15,10 @@
         data-testid="monitor-quota-tier"
         :label="row.label"
         :title="row.title"
-        label-width="auto"
+        :label-width="groupBars.length ? 'fixed' : 'auto'"
         :color="row.color"
-        :utilization="row.tier.used_percent"
-        :resets-at="row.tier.reset_at ?? null"
+        :utilization="row.utilization"
+        :resets-at="row.resetsAt"
       />
     </div>
 
@@ -42,7 +42,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { MonitorQuotaSnapshot, MonitorQuotaTier } from '@/api/admin/channelMonitor'
+import type { MonitorQuotaSnapshot, MonitorQuotaTier, Provider } from '@/api/admin/channelMonitor'
+import { antigravityWindowBars, type QuotaBar } from '@/utils/antigravityQuotaBars'
 import UsageProgressBar from '@/components/account/UsageProgressBar.vue'
 
 /**
@@ -54,19 +55,10 @@ import UsageProgressBar from '@/components/account/UsageProgressBar.vue'
  */
 const props = defineProps<{
   snapshot?: MonitorQuotaSnapshot | null
+  provider?: Provider
 }>()
 
 const { t, te } = useI18n()
-
-type TierColor = 'indigo' | 'emerald' | 'purple' | 'amber'
-
-interface QuotaTierRow {
-  key: string
-  label: string
-  title: string
-  color: TierColor
-  tier: MonitorQuotaTier
-}
 
 // 已知的 window/label 机器 token → i18n key（monitorCommon.quota.*）。
 const windowI18nKeys: Record<string, string> = {
@@ -102,17 +94,54 @@ function tierLabel(tier: MonitorQuotaTier): string {
 }
 
 // tier 配色按数组顺序轮转（UsageProgressBar 支持的色板）。
-const tierColors: TierColor[] = ['indigo', 'emerald', 'purple', 'amber']
+const tierColors: QuotaBar['color'][] = ['indigo', 'emerald', 'purple', 'amber']
 
-const tierRows = computed<QuotaTierRow[]>(() =>
-  (props.snapshot?.tiers || []).map((tier, idx) => ({
-    key: `${tier.window}-${tier.label || ''}-${idx}`,
-    label: tierLabel(tier),
-    title: tierLabel(tier),
-    color: tierColors[idx % tierColors.length],
-    tier,
-  })),
-)
+const groupBars = computed(() => antigravityWindowBars(props.snapshot?.antigravity_quota_groups, t))
+
+const tierRows = computed<QuotaBar[]>(() => {
+  if (groupBars.value.length) return groupBars.value
+  const tiers = props.snapshot?.tiers ?? []
+  const legacy = props.provider === 'antigravity' && tiers.some(tier => tier.window === 'total' && tier.label)
+  const rows: QuotaBar[] = []
+  const byObservation = new Map<string, QuotaBar>()
+  for (const tier of tiers) {
+    // In old snapshots the unlabelled 5h tier is just a copy of one model's value.
+    if (legacy && tier.window === '5h' && !tier.label) continue
+    const label = tierLabel(tier)
+    const row: QuotaBar = {
+      key: `${tier.window}-${tier.label ?? ''}-${rows.length}`,
+      label,
+      title: label,
+      color: tierColors[rows.length % tierColors.length],
+      utilization: tier.used_percent,
+      resetsAt: tier.reset_at ?? null,
+    }
+    if (legacy && tier.window === 'total' && tier.label) {
+      // These snapshots contain no window duration. Combine identical observations
+      // within one family, while keeping differing percentages or reset times visible.
+      const family = legacyModelFamily(tier.label)
+      if (family) {
+        const key = JSON.stringify([family, row.utilization, row.resetsAt])
+        const previous = byObservation.get(key)
+        if (previous) {
+          previous.label = family
+          previous.title += `\n${tier.label}`
+          continue
+        }
+        row.title = tier.label
+        byObservation.set(key, row)
+      }
+    }
+    rows.push(row)
+  }
+  return rows
+})
+
+function legacyModelFamily(model: string): string | undefined {
+  if (model.startsWith('gemini-4-argon')) return 'Argon'
+  if (model.startsWith('gemini-')) return 'Gemini'
+  if (model.startsWith('claude-') || model.startsWith('gpt-')) return 'Claude/GPT'
+}
 
 const balanceRows = computed(() => {
   const snapshot = props.snapshot

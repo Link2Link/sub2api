@@ -586,6 +586,7 @@ export default {
         linkedAccount: 'Linked Account',
         linkedAccountPlaceholder: 'Select an account',
         linkedAccountHint: 'Quota data comes from the selected account (reuses the account-side usage/balance queries)',
+        antigravityProbeAccountHint: 'Each probe sends a real request through the selected Antigravity OAuth account and consumes its quota. Choose a text model available to this account.',
         linkedAccountEmpty: 'No accounts on this platform yet. Add one in Account Management first',
         linkedAccountMissing: 'The linked account no longer exists or is not accessible. Please re-select an account',
         openAIQuotaProbeHint: 'Note: on the OpenAI platform the usage query may trigger a Codex probe request that consumes the account\'s own quota (at most once every 10 minutes)',

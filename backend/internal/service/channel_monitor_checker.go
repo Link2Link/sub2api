@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/servertiming"
 	"github.com/tidwall/gjson"
@@ -661,6 +662,8 @@ func sanitizeErrorMessage(msg string) string {
 }
 
 // truncateMessage 把消息按 monitorMessageMaxBytes 截断，避免 DB 列溢出与日志过长。
+// 截断点回退到 UTF-8 字符边界：上游/网关错误常含中文，按字节硬切会产出
+// 非法 UTF-8，PostgreSQL 写入时直接拒绝整批历史行。
 func truncateMessage(msg string) string {
 	if len(msg) <= monitorMessageMaxBytes {
 		return msg
@@ -669,6 +672,9 @@ func truncateMessage(msg string) string {
 	cutoff := monitorMessageMaxBytes - len(ellipsis)
 	if cutoff < 0 {
 		cutoff = 0
+	}
+	for cutoff > 0 && !utf8.RuneStart(msg[cutoff]) {
+		cutoff--
 	}
 	return msg[:cutoff] + ellipsis
 }
