@@ -5,28 +5,67 @@ import (
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
+	"github.com/tidwall/gjson"
 )
 
-// Gemini 原生请求（/v1beta/models/{model}:generateContent 等）经 Antigravity 账号转发时，
-// 客户端（如 Antigravity CLI / go-genai）习惯发"裸"模型名（gemini-3.8-flash）并用
-// generationConfig.thinkingConfig 表达思考深度；而 Antigravity 上游的模型目录只有
-// gemini-3.8-flash-low / -medium / -high / -tiered 这类带后缀的变体，裸名直接转发会被上游
-// 以 404 "Requested entity was not found." 拒绝。
+// Antigravity 上游按模型名选思考档位：目录里只有 gemini-4-hydrogen-xhigh / -high / -medium / -low、
+// gemini-3.8-flash-low / -medium / -high / -tiered、claude-opus-5-5-high 这类带后缀的变体，
+// 裸名直接转发会被上游以 404 "Requested entity was not found." 拒绝。
 //
-// 这里在账号 model_mapping 没有为裸名配置显式条目、但配置了它的后缀变体时，
-// 按 thinkingConfig 自动挑一个变体：
-//   - thinkingLevel: "low" / "medium" / "high" → 同名后缀
-//   - thinkingBudget: -1（动态）→ high；0 → low；1..1024 → low；1025..8192 → medium；>8192 → high
-//   - 未携带 thinkingConfig → high（与 Gemini 3 系列默认开启动态思考一致）
-// 选中的后缀在映射表里不存在时按 high → medium → low → tiered 的顺序降级到存在的变体。
-// 显式映射（裸名本身在 model_mapping 里）始终优先，行为与现在完全一致。
+// 客户端请求裸名（gemini-3.8-flash、gemini-4-hydrogen、claude-opus-5-5 等）时，这里按请求的
+// 思考强度挑一个变体：
+//   - 档位：minimal（none / 关闭思考）→ -extra-low，low → -low，medium → -medium，
+//     high → -high，xhigh / max → -xhigh；未携带思考参数 → high
+//   - thinkingBudget / budget_tokens：-1（动态）→ high；0 → minimal；1..1024 → low；
+//     1025..8192 → medium；>8192 → high
+//   - 选中的档位不存在时按就近顺序降级（见 antigravityTierLadders），最后才用 -tiered
+//
+// 候选变体来自账号 model_mapping；统一档位模型族（antigravityUnifiedTierFamilies）还会使用
+// 内置档位清单（antigravityBuiltinTierModels），前提是账号用默认映射，或显式映射把裸名透传
+// （裸名映射到自身）。管理员在显式映射里把裸名固定到某个具体模型时始终优先，不按强度改写。
 
-var geminiThinkingVariantSuffixes = []string{"-low", "-medium", "-high", "-tiered"}
+// geminiThinkingVariantSuffixes 是 Antigravity 模型 id 里的思考档位后缀。
+var geminiThinkingVariantSuffixes = []string{"-extra-low", "-low", "-medium", "-high", "-xhigh", "-tiered"}
 
 const (
 	geminiThinkingBudgetLowMax    = 1024
 	geminiThinkingBudgetMediumMax = 8192
 )
+
+// antigravityTierLadders 是各思考档位按就近优先排列的后缀候选顺序：先在相邻档位里降级，
+// 最后才退到 -tiered 与反方向的档位，保证只要有变体存在就不会把裸名发给上游。
+var antigravityTierLadders = map[string][]string{
+	"minimal": {"extra-low", "low", "medium", "tiered", "high", "xhigh"},
+	"low":     {"low", "extra-low", "medium", "tiered", "high", "xhigh"},
+	"medium":  {"medium", "low", "high", "tiered", "extra-low", "xhigh"},
+	"high":    {"high", "medium", "low", "tiered", "xhigh", "extra-low"},
+	"xhigh":   {"xhigh", "high", "medium", "low", "tiered", "extra-low"},
+}
+
+// antigravityUnifiedTierFamilies 对外只暴露一个裸名、由思考强度选上游档位的模型族。
+var antigravityUnifiedTierFamilies = map[string]bool{
+	"gemini-3.6-flash":  true,
+	"gemini-3.7-flash":  true,
+	"gemini-3.8-flash":  true,
+	"gemini-4-argon":    true,
+	"gemini-4-hydrogen": true,
+	"gemini-4-neon":     true,
+	"claude-opus-5-5":   true,
+	"claude-sonnet-5-5": true,
+}
+
+// antigravityBuiltinTierModels 是 Antigravity 上游提供的档位变体（与 nyro 的 ANTIGRAVITY_STATIC_MODELS
+// 对齐）。账号映射里没有逐个列出变体时，统一档位模型族用它挑选上游模型。
+var antigravityBuiltinTierModels = map[string]bool{
+	"gemini-3.6-flash-high": true, "gemini-3.6-flash-medium": true, "gemini-3.6-flash-low": true, "gemini-3.6-flash-tiered": true,
+	"gemini-3.7-flash-high": true, "gemini-3.7-flash-medium": true, "gemini-3.7-flash-low": true, "gemini-3.7-flash-tiered": true,
+	"gemini-3.8-flash-high": true, "gemini-3.8-flash-medium": true, "gemini-3.8-flash-low": true, "gemini-3.8-flash-tiered": true,
+	"gemini-4-hydrogen-xhigh": true, "gemini-4-hydrogen-high": true, "gemini-4-hydrogen-medium": true, "gemini-4-hydrogen-low": true,
+	"gemini-4-neon-xhigh": true, "gemini-4-neon-high": true, "gemini-4-neon-medium": true, "gemini-4-neon-low": true,
+	"gemini-4-argon-high": true, "gemini-4-argon-medium": true, "gemini-4-argon-low": true,
+	"claude-opus-5-5-high": true, "claude-opus-5-5-medium": true, "claude-opus-5-5-low": true,
+	"claude-sonnet-5-5-high": true, "claude-sonnet-5-5-medium": true, "claude-sonnet-5-5-low": true,
+}
 
 type geminiThinkingConfigProbe struct {
 	GenerationConfig struct {
@@ -47,7 +86,40 @@ func hasGeminiThinkingVariantSuffix(model string) bool {
 	return false
 }
 
-// geminiThinkingLevelFromBody 从 Gemini 原生请求体推导期望的思考档位（low/medium/high）。
+// thinkingLevelFromEffort 把 none/minimal/low/medium/high/xhigh/max 归一为档位；无法识别时返回空串。
+func thinkingLevelFromEffort(effort string) string {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "none", "minimal", "disable", "disabled", "off":
+		return "minimal"
+	case "low":
+		return "low"
+	case "medium":
+		return "medium"
+	case "high":
+		return "high"
+	case "xhigh", "max":
+		return "xhigh"
+	}
+	return ""
+}
+
+// thinkingLevelFromBudget 按思考预算推导档位：负数为动态思考（high），0 为关闭思考（minimal）。
+func thinkingLevelFromBudget(budget float64) string {
+	switch {
+	case budget < 0:
+		return "high"
+	case budget == 0:
+		return "minimal"
+	case budget <= geminiThinkingBudgetLowMax:
+		return "low"
+	case budget <= geminiThinkingBudgetMediumMax:
+		return "medium"
+	default:
+		return "high"
+	}
+}
+
+// geminiThinkingLevelFromBody 从 Gemini 原生请求体推导期望的思考档位。
 // 解析失败或未携带 thinkingConfig 时返回 "high"。
 func geminiThinkingLevelFromBody(body []byte) string {
 	if len(body) == 0 {
@@ -58,13 +130,8 @@ func geminiThinkingLevelFromBody(body []byte) string {
 		return "high"
 	}
 	tc := probe.GenerationConfig.ThinkingConfig
-	switch strings.ToLower(strings.TrimSpace(tc.ThinkingLevel)) {
-	case "low":
-		return "low"
-	case "medium":
-		return "medium"
-	case "high":
-		return "high"
+	if level := thinkingLevelFromEffort(tc.ThinkingLevel); level != "" {
+		return level
 	}
 	if tc.ThinkingBudget == nil {
 		return "high"
@@ -73,32 +140,20 @@ func geminiThinkingLevelFromBody(body []byte) string {
 	if err != nil {
 		return "high"
 	}
-	switch {
-	case budget < 0:
-		return "high" // -1 = 动态思考
-	case budget <= geminiThinkingBudgetLowMax:
-		return "low" // 含 0（关闭思考）：上游没有"无思考"变体，取最浅档，budget 本身仍原样透传
-	case budget <= geminiThinkingBudgetMediumMax:
-		return "medium"
-	default:
-		return "high"
-	}
+	return thinkingLevelFromBudget(budget)
 }
 
-// geminiThinkingLevelFromClaudeBody 结合兼容层转换后的 output_config.effort 与 thinking 配置推导档位。
-// OpenAI Responses / Chat Completions 在 effort=low/minimal/none 时可能只写 output_config.effort 而不写 thinking，
-// 优先读取显式 effort 可避免裸 Gemini 模型被默认归入 high 变体。
+// geminiThinkingLevelFromClaudeBody 结合 output_config.effort 与 thinking 配置推导档位。
+// OpenAI Responses / Chat Completions 的 reasoning effort 经兼容层转换后写在 output_config.effort，
+// Claude 客户端也会直接发送它；thinking.type=disabled 优先，其次是显式 effort，最后看预算。
 func geminiThinkingLevelFromClaudeBody(claudeBody []byte, thinking *antigravity.ThinkingConfig) string {
-	switch parseClaudeThinkingIntent(claudeBody).tier {
-	case "minimal", "low":
-		return "low"
-	case "medium":
-		return "medium"
-	case "high":
-		return "high"
-	default:
-		return geminiThinkingLevelFromClaudeThinking(thinking)
+	if strings.EqualFold(strings.TrimSpace(gjson.GetBytes(claudeBody, "thinking.type").String()), "disabled") {
+		return "minimal"
 	}
+	if level := thinkingLevelFromEffort(gjson.GetBytes(claudeBody, "output_config.effort").String()); level != "" {
+		return level
+	}
+	return geminiThinkingLevelFromClaudeThinking(thinking)
 }
 
 // geminiThinkingLevelFromClaudeThinking 用 Claude Messages 协议的 thinking 配置推导档位，
@@ -109,64 +164,70 @@ func geminiThinkingLevelFromClaudeThinking(thinking *antigravity.ThinkingConfig)
 		return "high"
 	}
 	if strings.EqualFold(strings.TrimSpace(thinking.Type), "disabled") {
-		return "low"
+		return "minimal"
 	}
-	budget := thinking.BudgetTokens
-	switch {
-	case budget <= 0:
+	if thinking.BudgetTokens <= 0 {
 		return "high" // 动态思考 / 未指定预算
-	case budget <= geminiThinkingBudgetLowMax:
-		return "low"
-	case budget <= geminiThinkingBudgetMediumMax:
-		return "medium"
-	default:
-		return "high"
 	}
+	return thinkingLevelFromBudget(float64(thinking.BudgetTokens))
 }
 
-// resolveGeminiThinkingVariant 为裸 Gemini 模型名挑选账号映射表里存在的思考深度变体。
+// resolveGeminiThinkingVariant 为裸模型名挑选思考深度变体（Gemini 原生请求体）。
 // 返回 (映射后的上游模型名, 是否命中)。未命中时调用方应回退到常规 getMappedModel 流程。
 func resolveGeminiThinkingVariant(account *Account, requestedModel string, body []byte) (string, bool) {
 	return resolveGeminiThinkingVariantForLevel(account, requestedModel, geminiThinkingLevelFromBody(body))
 }
 
-// resolveGeminiThinkingVariantForLevel 是 resolveGeminiThinkingVariant 的协议无关内核：
-// 调用方负责按自身协议推导 preferred 档位（Gemini 原生读 generationConfig.thinkingConfig，
-// Claude/OpenAI 兼容层读 thinking.budget_tokens），此处只做映射查找与降级。
+// accountHasExplicitModelMapping 判断账号 credentials 里是否有管理员配置的 model_mapping
+// （否则 GetModelMapping 返回的是平台默认映射）。
+func accountHasExplicitModelMapping(account *Account) bool {
+	if account == nil {
+		return false
+	}
+	raw, _ := account.Credentials["model_mapping"].(map[string]any)
+	for _, value := range raw {
+		if _, ok := value.(string); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveGeminiThinkingVariantForLevel 是协议无关内核：调用方按自身协议推导 preferred 档位
+// （Gemini 原生读 generationConfig.thinkingConfig，Claude/OpenAI 兼容层读 effort 与
+// budget_tokens），此处只做候选查找与降级。适用于 gemini-* 裸名与统一档位模型族。
 func resolveGeminiThinkingVariantForLevel(account *Account, requestedModel string, preferred string) (string, bool) {
 	if account == nil {
 		return "", false
 	}
 	model := strings.TrimSpace(strings.TrimPrefix(requestedModel, "models/"))
-	if !strings.HasPrefix(model, "gemini-") || hasGeminiThinkingVariantSuffix(model) {
+	unified := antigravityUnifiedTierFamilies[model]
+	if (!strings.HasPrefix(model, "gemini-") && !unified) || hasGeminiThinkingVariantSuffix(model) {
 		return "", false
 	}
 	mapping := account.GetModelMapping()
 	if len(mapping) == 0 {
 		return "", false
 	}
-	// 裸名本身若已映射到其他具体模型（如 gemini-3.8-flash → gemini-3.8-flash-tiered、
-	// gemini-3.1-pro → gemini-pro-agent），尊重显式别名配置。
-	// 若裸名映射目标是自己（如前端从 DefaultAntigravityModelMapping 拉取并持久化的
-	// gemini-3.8-flash → gemini-3.8-flash，或 ensureAntigravityDefaultPassthroughs 注入的条目），
-	// 当映射表中存在该模型的精确思考变体（-high/-medium/-low/-tiered）时继续解析变体，
-	// 避免把上游不存在的裸名直接发出导致 404；而对已在映射表中的真实裸模型（如 gemini-2.5-flash），
-	// 仅查找精确变体键以避免被通配符误匹配。
+	explicit := accountHasExplicitModelMapping(account)
+	// 裸名已映射到其他具体模型（如 gemini-3.8-flash → gemini-3.8-flash-tiered、
+	// gemini-3.1-pro → gemini-pro-agent）时尊重该别名；只有平台默认映射里统一档位模型族的
+	// 固定档位（如 claude-opus-5-5 → claude-opus-5-5-high）让位于按思考强度选档。
+	// 裸名映射到自身（前端持久化的默认目录、ensureAntigravityDefaultPassthroughs 注入的条目）
+	// 时继续解析变体，避免把上游不存在的裸名直接发出导致 404；对已在映射表中的真实裸模型
+	// （如 gemini-2.5-flash），仅查找精确变体键以避免被通配符误匹配。
 	mapped, modelMatched := resolveRequestedModelInMapping(mapping, model)
-	if modelMatched && strings.TrimSpace(mapped) != model {
+	pinned := modelMatched && strings.TrimSpace(mapped) != model
+	if pinned && (explicit || !unified) {
 		return "", false
 	}
+	builtinAllowed := unified && (!explicit || modelMatched)
 
-	if preferred == "" {
-		preferred = "high"
+	ladder, ok := antigravityTierLadders[preferred]
+	if !ok {
+		ladder = antigravityTierLadders["high"]
 	}
-	order := []string{preferred}
-	for _, level := range []string{"high", "medium", "low", "tiered"} {
-		if level != preferred {
-			order = append(order, level)
-		}
-	}
-	for _, level := range order {
+	for _, level := range ladder {
 		candidate := model + "-" + level
 		var (
 			variantMapped  string
@@ -179,6 +240,9 @@ func resolveGeminiThinkingVariantForLevel(account *Account, requestedModel strin
 		}
 		if variantMatched && strings.TrimSpace(variantMapped) != "" {
 			return variantMapped, true
+		}
+		if builtinAllowed && antigravityBuiltinTierModels[candidate] {
+			return candidate, true
 		}
 	}
 	return "", false

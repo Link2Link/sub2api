@@ -313,6 +313,12 @@ func mapAntigravityModel(account *Account, requestedModel string) string {
 		return requestedModel
 	}
 
+	// 裸名不在映射表中、但能解析到档位变体时（如只配置了 gemini-3.7-flash-medium，或默认映射账号
+	// 请求 gemini-4-hydrogen），按默认档位 high 视为支持，使调度判断与实际转发保持一致。
+	if variant, ok := resolveGeminiThinkingVariantForLevel(account, requestedModel, "high"); ok {
+		return variant
+	}
+
 	// 未在映射表中配置的模型，返回空字符串（不支持）
 	return ""
 }
@@ -323,8 +329,8 @@ func (s *AntigravityGatewayService) getMappedModel(account *Account, requestedMo
 	return s.getMappedModelForThinkingLevel(account, requestedModel, "")
 }
 
-// getMappedModelForThinkingLevel 在常规映射之前先把裸 Gemini 模型名
-// （gemini-3.x-flash）解析到上游目录里真实存在的 -low/-medium/-high/-tiered 变体。
+// getMappedModelForThinkingLevel 在常规映射之前先把裸模型名（gemini-3.x-flash、gemini-4-hydrogen、
+// claude-opus-5-5 等）按思考强度解析到上游目录里真实存在的 -extra-low/-low/-medium/-high/-xhigh/-tiered 变体。
 // Antigravity 目录只登记带后缀的变体，裸名直接转发会被上游以
 // 404 "Requested entity was not found." 拒绝，因此所有转发入口都必须经过这一步。
 // thinkingLevel 为空时按 high 兜底；调用方可按自身协议传入推导出的档位。

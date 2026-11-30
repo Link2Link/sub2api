@@ -171,3 +171,65 @@ func TestSettingServiceAntigravitySystemPromptAsUserDefaultsOn(t *testing.T) {
 		require.Equal(t, tt.want, svc.IsAntigravitySystemPromptAsUserEnabled(context.Background()), "values=%v", tt.values)
 	}
 }
+
+// End to end: the client's reasoning effort selects the upstream tier for bare
+// unified-family model names on every compatibility entrypoint.
+func TestAntigravityTierModelFollowsReasoningEffort(t *testing.T) {
+	account := newAntigravityCompatAccount(AccountTypeOAuth)
+	account.Credentials["model_mapping"] = map[string]any{
+		"gemini-4-hydrogen": "gemini-4-hydrogen",
+		"claude-opus-5-5":   "claude-opus-5-5",
+	}
+	tests := []struct {
+		name     string
+		protocol string
+		body     map[string]any
+		want     string
+	}{
+		{"chat xhigh", "chat", map[string]any{"model": "gemini-4-hydrogen", "reasoning_effort": "xhigh"}, "gemini-4-hydrogen-xhigh"},
+		{"chat low", "chat", map[string]any{"model": "gemini-4-hydrogen", "reasoning_effort": "low"}, "gemini-4-hydrogen-low"},
+		{"chat no effort", "chat", map[string]any{"model": "gemini-4-hydrogen"}, "gemini-4-hydrogen-high"},
+		{"responses medium", "responses", map[string]any{"model": "gemini-4-hydrogen", "reasoning": map[string]any{"effort": "medium"}}, "gemini-4-hydrogen-medium"},
+		{"messages effort low", "messages", map[string]any{"model": "gemini-4-hydrogen", "output_config": map[string]any{"effort": "low"}}, "gemini-4-hydrogen-low"},
+		{"messages budget", "messages", map[string]any{"model": "gemini-4-hydrogen", "max_tokens": 16000, "thinking": map[string]any{"type": "enabled", "budget_tokens": 4000}}, "gemini-4-hydrogen-medium"},
+		{"claude opus chat low", "chat", map[string]any{"model": "claude-opus-5-5", "reasoning_effort": "low"}, "claude-opus-5-5-low"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			request := tt.body
+			if _, ok := request["max_tokens"]; !ok {
+				request["max_tokens"] = 128
+			}
+			switch tt.protocol {
+			case "responses":
+				request["input"] = "hi"
+			default:
+				request["messages"] = []map[string]any{{"role": "user", "content": "hi"}}
+			}
+			body, err := json.Marshal(request)
+			require.NoError(t, err)
+			var forwarded []byte
+			upstream := &queuedHTTPUpstreamStub{
+				responses: []*http.Response{antigravityCompatSuccessResponse()},
+				onCall: func(req *http.Request, _ *queuedHTTPUpstreamStub) {
+					forwarded, err = io.ReadAll(req.Body)
+					require.NoError(t, err)
+				},
+			}
+			svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, upstream)
+			c, _ := newAntigravityCompatContext(http.MethodPost, "/v1/"+tt.protocol, body)
+			switch tt.protocol {
+			case "chat":
+				_, err = svc.ForwardAsChatCompletions(context.Background(), c, account, body, nil)
+			case "responses":
+				_, err = svc.ForwardAsResponses(context.Background(), c, account, body, nil)
+			case "messages":
+				_, err = svc.Forward(context.Background(), c, account, body, false)
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, gjson.GetBytes(forwarded, "model").String())
+			// The tier travels in the model id; no competing thinkingLevel is sent.
+			require.False(t, gjson.GetBytes(forwarded, "request.generationConfig.thinkingConfig.thinkingLevel").Exists())
+		})
+	}
+}

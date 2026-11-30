@@ -31,7 +31,9 @@ func TestGeminiThinkingLevelFromBody(t *testing.T) {
 		{"empty body", ``, "high"},
 		{"no thinkingConfig", `{"contents":[]}`, "high"},
 		{"budget -1 dynamic", `{"generationConfig":{"thinkingConfig":{"thinkingBudget":-1}}}`, "high"},
-		{"budget 0 off", `{"generationConfig":{"thinkingConfig":{"thinkingBudget":0}}}`, "low"},
+		{"budget 0 off", `{"generationConfig":{"thinkingConfig":{"thinkingBudget":0}}}`, "minimal"},
+		{"thinkingLevel minimal", `{"generationConfig":{"thinkingConfig":{"thinkingLevel":"minimal"}}}`, "minimal"},
+		{"thinkingLevel xhigh", `{"generationConfig":{"thinkingConfig":{"thinkingLevel":"xhigh"}}}`, "xhigh"},
 		{"budget 1000 (agy low)", `{"generationConfig":{"thinkingConfig":{"thinkingBudget":1000}}}`, "low"},
 		{"budget 4000 (agy medium)", `{"generationConfig":{"thinkingConfig":{"thinkingBudget":4000}}}`, "medium"},
 		{"budget 24576", `{"generationConfig":{"thinkingConfig":{"thinkingBudget":24576}}}`, "high"},
@@ -131,7 +133,7 @@ func TestGeminiThinkingLevelFromClaudeThinking(t *testing.T) {
 		want     string
 	}{
 		{"nil thinking", nil, "high"},
-		{"disabled", &antigravity.ThinkingConfig{Type: "disabled"}, "low"},
+		{"disabled", &antigravity.ThinkingConfig{Type: "disabled"}, "minimal"},
 		{"enabled without budget", &antigravity.ThinkingConfig{Type: "enabled"}, "high"},
 		{"budget 1024 -> low", &antigravity.ThinkingConfig{Type: "enabled", BudgetTokens: 1024}, "low"},
 		{"budget 4000 -> medium", &antigravity.ThinkingConfig{Type: "enabled", BudgetTokens: 4000}, "medium"},
@@ -215,4 +217,101 @@ func TestGetMappedModelResolvesBareGeminiModelForAllEntrypoints(t *testing.T) {
 	t.Run("unsupported model still reports unsupported", func(t *testing.T) {
 		require.Empty(t, svc.getMappedModel(account, "gemini-9.9-flash"))
 	})
+}
+
+func TestGeminiThinkingLevelFromClaudeBody(t *testing.T) {
+	tests := []struct {
+		name     string
+		body     string
+		thinking *antigravity.ThinkingConfig
+		want     string
+	}{
+		{"no reasoning directive", `{}`, nil, "high"},
+		{"effort xhigh", `{"output_config":{"effort":"xhigh"}}`, nil, "xhigh"},
+		{"effort max", `{"output_config":{"effort":"max"}}`, nil, "xhigh"},
+		{"effort medium beats budget", `{"output_config":{"effort":"medium"},"thinking":{"type":"enabled","budget_tokens":20000}}`, &antigravity.ThinkingConfig{Type: "enabled", BudgetTokens: 20000}, "medium"},
+		{"effort none", `{"output_config":{"effort":"none"}}`, nil, "minimal"},
+		{"thinking disabled beats effort", `{"thinking":{"type":"disabled"},"output_config":{"effort":"high"}}`, &antigravity.ThinkingConfig{Type: "disabled"}, "minimal"},
+		{"budget only", `{"thinking":{"type":"enabled","budget_tokens":4000}}`, &antigravity.ThinkingConfig{Type: "enabled", BudgetTokens: 4000}, "medium"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, geminiThinkingLevelFromClaudeBody([]byte(tt.body), tt.thinking))
+		})
+	}
+}
+
+// Gemini 4 / Claude 5.5 统一档位模型族：裸名按思考强度选 -xhigh/-high/-medium/-low 上游变体。
+func TestResolveUnifiedTierFamilies(t *testing.T) {
+	passthrough := newAntigravityAccountWithMapping(map[string]string{
+		"gemini-4-hydrogen": "gemini-4-hydrogen",
+		"gemini-4-neon":     "gemini-4-neon",
+		"gemini-4-argon":    "gemini-4-argon",
+		"claude-opus-5-5":   "claude-opus-5-5",
+	})
+	defaultMapping := newAntigravityAccountWithMapping(map[string]string{})
+	pinned := newAntigravityAccountWithMapping(map[string]string{
+		"gemini-4-hydrogen": "gemini-4-hydrogen-xhigh",
+		"claude-opus-5-5":   "claude-opus-5-5-high",
+	})
+	variantOnly := newAntigravityAccountWithMapping(map[string]string{
+		"gemini-4-neon-high": "gemini-4-neon-high",
+	})
+	unrelated := newAntigravityAccountWithMapping(map[string]string{
+		"gemini-2.5-flash": "gemini-2.5-flash",
+	})
+
+	tests := []struct {
+		name      string
+		account   *Account
+		model     string
+		level     string
+		want      string
+		wantMatch bool
+	}{
+		{"hydrogen xhigh", passthrough, "gemini-4-hydrogen", "xhigh", "gemini-4-hydrogen-xhigh", true},
+		{"hydrogen high", passthrough, "gemini-4-hydrogen", "high", "gemini-4-hydrogen-high", true},
+		{"hydrogen medium", passthrough, "gemini-4-hydrogen", "medium", "gemini-4-hydrogen-medium", true},
+		{"hydrogen low", passthrough, "gemini-4-hydrogen", "low", "gemini-4-hydrogen-low", true},
+		{"hydrogen minimal degrades to low", passthrough, "gemini-4-hydrogen", "minimal", "gemini-4-hydrogen-low", true},
+		{"hydrogen no directive uses high", passthrough, "gemini-4-hydrogen", "", "gemini-4-hydrogen-high", true},
+		{"neon xhigh", passthrough, "gemini-4-neon", "xhigh", "gemini-4-neon-xhigh", true},
+		{"argon xhigh degrades to high", passthrough, "gemini-4-argon", "xhigh", "gemini-4-argon-high", true},
+		{"claude opus xhigh degrades to high", passthrough, "claude-opus-5-5", "xhigh", "claude-opus-5-5-high", true},
+		{"claude opus low", passthrough, "claude-opus-5-5", "low", "claude-opus-5-5-low", true},
+		{"default mapping pin yields to effort", defaultMapping, "claude-opus-5-5", "low", "claude-opus-5-5-low", true},
+		{"default mapping argon medium", defaultMapping, "gemini-4-argon", "medium", "gemini-4-argon-medium", true},
+		{"default mapping serves hydrogen from builtin tiers", defaultMapping, "gemini-4-hydrogen", "xhigh", "gemini-4-hydrogen-xhigh", true},
+		{"default mapping keeps non-unified alias", defaultMapping, "gemini-3.1-pro", "low", "", false},
+		{"explicit pin wins", pinned, "gemini-4-hydrogen", "low", "", false},
+		{"explicit claude pin wins", pinned, "claude-opus-5-5", "low", "", false},
+		{"whitelisted variant only", variantOnly, "gemini-4-neon", "xhigh", "gemini-4-neon-high", true},
+		{"family absent from explicit mapping", unrelated, "gemini-4-hydrogen", "high", "", false},
+		{"xhigh suffix untouched", passthrough, "gemini-4-hydrogen-xhigh", "low", "", false},
+		{"extra-low suffix untouched", passthrough, "gemini-4-hydrogen-extra-low", "high", "", false},
+		{"non tiered claude untouched", passthrough, "claude-sonnet-4-6", "low", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, matched := resolveGeminiThinkingVariantForLevel(tt.account, tt.model, tt.level)
+			require.Equal(t, tt.wantMatch, matched)
+			require.Equal(t, tt.want, got)
+		})
+	}
+
+	t.Run("explicit pin keeps the configured tier through getMappedModel", func(t *testing.T) {
+		svc := &AntigravityGatewayService{}
+		require.Equal(t, "gemini-4-hydrogen-xhigh", svc.getMappedModelForThinkingLevel(pinned, "gemini-4-hydrogen", "low"))
+	})
+}
+
+// 调度判断（mapAntigravityModel）与实际转发保持一致：能解析到档位变体的裸名视为支持。
+func TestMapAntigravityModelAcceptsResolvableBareFamilies(t *testing.T) {
+	require.Equal(t, "gemini-4-hydrogen-high", mapAntigravityModel(newAntigravityAccountWithMapping(map[string]string{}), "gemini-4-hydrogen"))
+	require.Equal(t, "gemini-4-neon-medium", mapAntigravityModel(newAntigravityAccountWithMapping(map[string]string{
+		"gemini-4-neon-medium": "gemini-4-neon-medium",
+	}), "gemini-4-neon"))
+	require.Empty(t, mapAntigravityModel(newAntigravityAccountWithMapping(map[string]string{
+		"gemini-2.5-flash": "gemini-2.5-flash",
+	}), "gemini-4-hydrogen"))
 }
