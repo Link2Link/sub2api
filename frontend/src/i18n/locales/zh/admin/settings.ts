@@ -574,6 +574,8 @@ export default {
         rewriteMessageCacheControlHint: '默认关闭，保留客户端在 messages 内容块中的 cache_control。开启后会清除客户端断点并注入代理断点，适合不自行管理缓存策略的客户端。',
         clientDatelineNormalization: '客户端 dateline 归一化',
         clientDatelineNormalizationHint: '默认开启。将 Anthropic OAuth/Setup Token 请求体中 "Today\'s date is …" 语句里的撇号与日期分隔符还原为 ASCII 撇号 + 短横线 (2026-07-01) 的规范形态，抹除某些客户端在检测到非官方 base URL 时注入的隐写指纹位。仅作用于 system prompt 与 <system-reminder> 块内，API Key 账号不受影响。',
+        antigravitySystemPromptAsUser: 'Antigravity 客户端系统提示词作为首条用户消息',
+        antigravitySystemPromptAsUserHint: '默认开启。转发到 Antigravity 时，systemInstruction 只保留 sub2api 注入的 Antigravity 身份提示，客户端（DeepSeek Harness、Claude Code、Codex 等）自己的系统提示词改作第一条 user 消息发送。Antigravity 上游会审查 systemInstruction，第三方 Agent 的系统提示词放在那里会被回以不带细节的 429 RESOURCE_EXHAUSTED。客户端自带 Antigravity 身份时不做调整。',
         antigravityUserAgentVersion: 'Antigravity UA 版本',
         antigravityUserAgentVersionPlaceholder: '1.23.2',
         antigravityUserAgentVersionHint: '留空时使用 ANTIGRAVITY_USER_AGENT_VERSION 或内置默认值 1.23.2；填写后后台设置优先。',

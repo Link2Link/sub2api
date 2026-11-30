@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -76,6 +77,13 @@ func (c *antigravityCompatTokenCache) ReleaseRefreshLock(context.Context, string
 }
 
 func newAntigravityCompatService(cfg config.GatewayConfig, upstream HTTPUpstream) *AntigravityGatewayService {
+	return newAntigravityCompatServiceWithSettings(cfg, upstream, nil)
+}
+
+// newAntigravityCompatServiceWithSettings builds the service on a settings stub and
+// invalidates the process-wide gateway forwarding cache so the stub values apply.
+func newAntigravityCompatServiceWithSettings(cfg config.GatewayConfig, upstream HTTPUpstream, settings map[string]string) *AntigravityGatewayService {
+	gatewayForwardingCache.Store(&cachedGatewayForwardingSettings{})
 	tokenProvider := NewAntigravityTokenProvider(
 		nil,
 		&antigravityCompatTokenCache{token: "fresh-oauth-token"},
@@ -88,9 +96,14 @@ func newAntigravityCompatService(cfg config.GatewayConfig, upstream HTTPUpstream
 		tokenProvider,
 		nil,
 		upstream,
-		NewSettingService(&antigravitySettingRepoStub{}, &config.Config{Gateway: cfg}),
+		NewSettingService(&antigravitySettingRepoStub{values: settings}, &config.Config{Gateway: cfg}),
 		nil,
 	)
+}
+
+// systemPromptAsUserSettings toggles moving the client system prompt to the first user turn.
+func systemPromptAsUserSettings(enabled bool) map[string]string {
+	return map[string]string{SettingKeyAntigravitySystemPromptAsUser: strconv.FormatBool(enabled)}
 }
 
 func newAntigravityCompatAccount(accountType string) *Account {
@@ -260,60 +273,72 @@ func TestAntigravitySystemIdentityAcrossProtocols(t *testing.T) {
 		for _, model := range []string{"gemini-3.1-pro-high", "claude-sonnet-4-6"} {
 			for _, protocol := range []string{"responses", "chat", "messages"} {
 				for _, arraySystem := range []bool{false, true} {
-					t.Run(fmt.Sprintf("%s/%s/%s/array=%t", identity, model, protocol, arraySystem), func(t *testing.T) {
-						text := "x-anthropic-billing-header: cc_version=example;\n" + identity + task
-						var system any = text
-						if arraySystem {
-							system = []map[string]any{{"type": "text", "text": text}}
-						}
-						request := map[string]any{"model": model, "max_tokens": 128}
-						switch protocol {
-						case "responses":
-							request["input"] = identity
-							request["instructions"] = text
+					for _, asUser := range []bool{false, true} {
+						t.Run(fmt.Sprintf("%s/%s/%s/array=%t/as_user=%t", identity, model, protocol, arraySystem, asUser), func(t *testing.T) {
+							text := "x-anthropic-billing-header: cc_version=example;\n" + identity + task
+							var system any = text
 							if arraySystem {
-								delete(request, "instructions")
-								request["input"] = []map[string]any{
-									{"type": "message", "role": "developer", "content": []map[string]string{{"type": "input_text", "text": text}}},
-									{"type": "message", "role": "user", "content": identity},
-								}
+								system = []map[string]any{{"type": "text", "text": text}}
 							}
-						case "chat":
-							request["messages"] = []map[string]any{{"role": "system", "content": system}, {"role": "user", "content": identity}}
-						case "messages":
-							request["system"] = system
-							request["messages"] = []map[string]any{{"role": "user", "content": identity}}
-						}
-						body, err := json.Marshal(request)
-						require.NoError(t, err)
-						var forwarded []byte
-						upstream := &queuedHTTPUpstreamStub{
-							responses: []*http.Response{antigravityCompatSuccessResponse()},
-							onCall: func(req *http.Request, _ *queuedHTTPUpstreamStub) {
-								forwarded, err = io.ReadAll(req.Body)
-								require.NoError(t, err)
-							},
-						}
-						svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, upstream)
-						account := newAntigravityCompatAccount(AccountTypeOAuth)
-						c, _ := newAntigravityCompatContext(http.MethodPost, "/v1/"+protocol, body)
-						switch protocol {
-						case "responses":
-							_, err = svc.ForwardAsResponses(context.Background(), c, account, body, nil)
-						case "chat":
-							_, err = svc.ForwardAsChatCompletions(context.Background(), c, account, body, nil)
-						case "messages":
-							_, err = svc.Forward(context.Background(), c, account, body, false)
-						}
-						require.NoError(t, err)
-						systemText := gjson.GetBytes(forwarded, "request.systemInstruction.parts").Raw
-						require.Contains(t, systemText, "You are an AI agent.")
-						require.Contains(t, systemText, "Keep GPT-5.6, gpt-6 and Claude model ids unchanged.")
-						require.NotContains(t, systemText, identity)
-						require.NotContains(t, systemText, "x-anthropic-billing-header:")
-						require.Equal(t, identity, gjson.GetBytes(forwarded, "request.contents.0.parts.0.text").String())
-						require.Equal(t, model, gjson.GetBytes(forwarded, "model").String())
-					})
+							request := map[string]any{"model": model, "max_tokens": 128}
+							switch protocol {
+							case "responses":
+								request["input"] = identity
+								request["instructions"] = text
+								if arraySystem {
+									delete(request, "instructions")
+									request["input"] = []map[string]any{
+										{"type": "message", "role": "developer", "content": []map[string]string{{"type": "input_text", "text": text}}},
+										{"type": "message", "role": "user", "content": identity},
+									}
+								}
+							case "chat":
+								request["messages"] = []map[string]any{{"role": "system", "content": system}, {"role": "user", "content": identity}}
+							case "messages":
+								request["system"] = system
+								request["messages"] = []map[string]any{{"role": "user", "content": identity}}
+							}
+							body, err := json.Marshal(request)
+							require.NoError(t, err)
+							var forwarded []byte
+							upstream := &queuedHTTPUpstreamStub{
+								responses: []*http.Response{antigravityCompatSuccessResponse()},
+								onCall: func(req *http.Request, _ *queuedHTTPUpstreamStub) {
+									forwarded, err = io.ReadAll(req.Body)
+									require.NoError(t, err)
+								},
+							}
+							svc := newAntigravityCompatServiceWithSettings(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, upstream, systemPromptAsUserSettings(asUser))
+							account := newAntigravityCompatAccount(AccountTypeOAuth)
+							c, _ := newAntigravityCompatContext(http.MethodPost, "/v1/"+protocol, body)
+							switch protocol {
+							case "responses":
+								_, err = svc.ForwardAsResponses(context.Background(), c, account, body, nil)
+							case "chat":
+								_, err = svc.ForwardAsChatCompletions(context.Background(), c, account, body, nil)
+							case "messages":
+								_, err = svc.Forward(context.Background(), c, account, body, false)
+							}
+							require.NoError(t, err)
+							systemText := gjson.GetBytes(forwarded, "request.systemInstruction.parts").Raw
+							clientText, userIndex := systemText, 0
+							if asUser {
+								// The client prompt is the first user turn; systemInstruction
+								// keeps only sub2api's Antigravity identity patch.
+								require.Contains(t, systemText, "You are Antigravity")
+								require.NotContains(t, systemText, "Keep GPT-5.6")
+								clientText = gjson.GetBytes(forwarded, "request.contents.0.parts").Raw
+								require.Equal(t, "user", gjson.GetBytes(forwarded, "request.contents.0.role").String())
+								userIndex = 1
+							}
+							require.Contains(t, clientText, "You are an AI agent.")
+							require.Contains(t, clientText, "Keep GPT-5.6, gpt-6 and Claude model ids unchanged.")
+							require.NotContains(t, clientText, identity)
+							require.NotContains(t, clientText, "x-anthropic-billing-header:")
+							require.Equal(t, identity, gjson.GetBytes(forwarded, fmt.Sprintf("request.contents.%d.parts.0.text", userIndex)).String())
+							require.Equal(t, model, gjson.GetBytes(forwarded, "model").String())
+						})
+					}
 				}
 			}
 		}
@@ -397,7 +422,9 @@ func TestAntigravitySystemIdentityMultipleBlocksForward(test *testing.T) {
 							require.NoError(test, err)
 						},
 					}
-					svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, upstream)
+					// Block ordering is asserted on the historical layout, with the client
+					// prompt kept inside systemInstruction.
+					svc := newAntigravityCompatServiceWithSettings(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, upstream, systemPromptAsUserSettings(false))
 					account := newAntigravityCompatAccount(AccountTypeOAuth)
 					requestContext, _ := newAntigravityCompatContext(http.MethodPost, "/v1/"+protocol, body)
 					switch protocol {

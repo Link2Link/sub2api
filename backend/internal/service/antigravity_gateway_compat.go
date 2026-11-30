@@ -331,6 +331,11 @@ func (s *AntigravityGatewayService) buildAntigravityCompatGeminiBody(
 		if err != nil {
 			return nil, err
 		}
+		if s.isAntigravitySystemPromptAsUserEnabled(ctx) {
+			if body, err = foldAntigravityClientSystemInstruction(body); err != nil {
+				return nil, err
+			}
+		}
 		if cleaned, cleanErr := cleanGeminiRequest(body); cleanErr == nil {
 			body = cleaned
 		}

@@ -580,12 +580,21 @@ func (s *AntigravityGatewayService) getClaudeTransformOptions(ctx context.Contex
 	if group, ok := ctx.Value(ctxkey.Group).(*Group); ok && group != nil {
 		opts.EnableMCPXML = group.MCPXMLInject
 	}
+	opts.SystemPromptAsUser = s.isAntigravitySystemPromptAsUserEnabled(ctx)
 	if s.settingService == nil {
 		return opts
 	}
 	opts.EnableIdentityPatch = s.settingService.IsIdentityPatchEnabled(ctx)
 	opts.IdentityPatch = s.settingService.GetIdentityPatchPrompt(ctx)
 	return opts
+}
+
+// isAntigravitySystemPromptAsUserEnabled 是否把客户端系统提示词改作首条 user 消息发送（默认开启）。
+func (s *AntigravityGatewayService) isAntigravitySystemPromptAsUserEnabled(ctx context.Context) bool {
+	if s.settingService == nil || s.settingService.settingRepo == nil {
+		return true
+	}
+	return s.settingService.IsAntigravitySystemPromptAsUserEnabled(ctx)
 }
 
 // antigravityTestMaxOutputTokens leaves a thinking model room to think and still answer a short
@@ -735,6 +744,77 @@ func injectIdentityPatchToGeminiRequest(body []byte) ([]byte, error) {
 	}
 
 	return json.Marshal(request)
+}
+
+// foldAntigravityClientSystemInstruction 把 Gemini 格式请求中客户端的系统提示词改作首条
+// user 消息，systemInstruction 只保留 injectIdentityPatchToGeminiRequest 注入的身份提示。
+//
+// Antigravity 上游会审查 systemInstruction：第三方 Agent 的系统提示词放在那里会被回以
+// 不带细节的 429 RESOURCE_EXHAUSTED，同样的文字作为 user 消息则正常服务。
+// 只有首段正是注入的默认身份提示时才处理；客户端自带 Antigravity 身份、contents 不是数组
+// 等情况保持原样。空白文本 part 会被丢弃，其余 part（含媒体）原样移动。
+func foldAntigravityClientSystemInstruction(body []byte) ([]byte, error) {
+	var request map[string]any
+	if err := json.Unmarshal(body, &request); err != nil {
+		return nil, fmt.Errorf("解析 Gemini 请求失败: %w", err)
+	}
+	sysInst, ok := request["systemInstruction"].(map[string]any)
+	if !ok {
+		return body, nil
+	}
+	parts, ok := sysInst["parts"].([]any)
+	if !ok || len(parts) == 0 {
+		return body, nil
+	}
+	identity, ok := parts[0].(map[string]any)
+	if !ok || identity["text"] != antigravity.GetDefaultIdentityPatch() {
+		return body, nil
+	}
+	contents, hasContents := request["contents"]
+	var turns []any
+	if hasContents {
+		if turns, ok = contents.([]any); !ok {
+			return body, nil
+		}
+	}
+
+	clientParts := nonBlankGeminiParts(parts[1:])
+	// snake_case 的 system_instruction 同样是客户端提供的系统提示词。
+	if snake, ok := request["system_instruction"].(map[string]any); ok {
+		switch snakeParts := snake["parts"].(type) {
+		case []any:
+			clientParts = append(clientParts, nonBlankGeminiParts(snakeParts)...)
+		case map[string]any:
+			clientParts = append(clientParts, nonBlankGeminiParts([]any{snakeParts})...)
+		}
+		delete(request, "system_instruction")
+	}
+
+	sysInst["parts"] = []any{identity}
+	if len(clientParts) > 0 {
+		leading := map[string]any{"role": "user", "parts": clientParts}
+		request["contents"] = append([]any{leading}, turns...)
+	}
+	return json.Marshal(request)
+}
+
+// nonBlankGeminiParts 去掉空对象与只有空白文本的 part。
+func nonBlankGeminiParts(parts []any) []any {
+	out := make([]any, 0, len(parts))
+	for _, raw := range parts {
+		part, ok := raw.(map[string]any)
+		if !ok || len(part) == 0 {
+			continue
+		}
+		if text, hasText := part["text"]; hasText {
+			str, isString := text.(string)
+			if len(part) == 1 && (!isString || strings.TrimSpace(str) == "") {
+				continue
+			}
+		}
+		out = append(out, part)
+	}
+	return out
 }
 
 // wrapV1InternalRequest 包装请求为 v1internal 格式
