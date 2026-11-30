@@ -292,7 +292,7 @@ func TestGeminiForwardAsChatCompletions_DropsHistoryReasoningContent(t *testing.
 		{"role":"user","content":"hi"},
 		{"role":"assistant","content":"Hello","reasoning_content":"PRIOR_REASONING"},
 		{"role":"assistant","content":"Again","reasoning":"ALIAS_REASONING"},
-		{"role":"assistant","content":[{"type":"thinking","thinking":"PART_THINKING"},{"type":"reasoning","text":"PART_REASONING"},{"type":"text","text":"Third"}]},
+		{"role":"assistant","content":[{"type":"thinking","thinking":"PART_THINKING"},{"type":"reasoning","text":"PART_REASONING"},{"type":"text","text":"Literal <thinking>example</thinking>"}]},
 		{"role":"user","content":"next"}
 	]}`)
 	c, recorder := newAntigravityCompatContext(http.MethodPost, "/v1/chat/completions", body)
@@ -306,10 +306,9 @@ func TestGeminiForwardAsChatCompletions_DropsHistoryReasoningContent(t *testing.
 	require.NotContains(t, sent, "ALIAS_REASONING")
 	require.NotContains(t, sent, "PART_THINKING")
 	require.NotContains(t, sent, "PART_REASONING")
-	require.NotContains(t, sent, "<thinking>")
-	require.Contains(t, sent, "Third")
-	require.Contains(t, sent, "Hello")
-	require.Contains(t, sent, "Again")
+	// Only structured reasoning is removed. Literal markup in a visible text part survives.
+	require.JSONEq(t, `[{"text":"Hello"},{"text":"Again"},{"text":"Literal <thinking>example</thinking>"}]`,
+		gjson.Get(sent, "contents.1.parts").Raw)
 }
 
 func TestGeminiMessagesForward_SignatureRetryKeepsClientThinkingParams(t *testing.T) {

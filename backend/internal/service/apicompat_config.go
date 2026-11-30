@@ -16,6 +16,22 @@ func chatCompletionsToResponses(cfg *config.Config, req *apicompat.ChatCompletio
 	return apicompat.ChatCompletionsToResponsesWithMinOutputTokens(req, configuredMinOutputTokens(cfg))
 }
 
+// geminiChatCompletionsToResponses consumes a decoded Chat request before forwarding to Gemini
+// or Antigravity. Chat reasoning summaries have no upstream thought signature.
+// Omit them on replay so the generic bridge cannot turn them into visible
+// <thinking> text. Literal text and tool call/result messages remain intact.
+func geminiChatCompletionsToResponses(cfg *config.Config, req *apicompat.ChatCompletionsRequest) (*apicompat.ResponsesRequest, error) {
+	for i := range req.Messages {
+		msg := &req.Messages[i]
+		if msg.Role == "assistant" {
+			msg.ReasoningContent = ""
+			msg.Reasoning = ""
+			msg.Content = dropChatReasoningContentParts(msg.Content)
+		}
+	}
+	return chatCompletionsToResponses(cfg, req)
+}
+
 func settingServiceConfig(settingService *SettingService) *config.Config {
 	if settingService == nil {
 		return nil

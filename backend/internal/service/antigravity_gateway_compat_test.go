@@ -1037,6 +1037,71 @@ func TestAntigravityCompatUsageOnlyNonStreamingTriggersFailover(t *testing.T) {
 	}
 }
 
+// Replay the first streamed assistant turn the way an OpenAI Chat client does
+// after executing a tool. The Gemini request must not teach the model to emit
+// its previous reasoning as literal <thinking>...</thinking> in the next reply.
+func TestAntigravityChatToolReplaySeparatesReasoningFromText(t *testing.T) {
+	first := antigravityCompatSuccessResponse()
+	first.Body = io.NopCloser(strings.NewReader(
+		`data: {"response":{"candidates":[{"content":{"parts":[{"thought":true,"text":"check status"},{"functionCall":{"id":"call_1","name":"status","args":{}}}]},"finishReason":"STOP"}]}}` + "\n\n"))
+	second := antigravityCompatSuccessResponse()
+	second.Body = io.NopCloser(strings.NewReader(
+		`data: {"response":{"candidates":[{"content":{"parts":[{"thought":true,"text":"status received"},{"text":"ready"}]},"finishReason":"STOP"}]}}` + "\n\n"))
+	upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{first, second}}
+	svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, upstream)
+	account := newAntigravityCompatAccount(AccountTypeOAuth)
+	account.Credentials["model_mapping"] = map[string]any{"gemini-4-neon": "gemini-4-neon"}
+	messages := []map[string]any{{"role": "user", "content": "Check status"}}
+	streamTurn := func() []string {
+		body, err := json.Marshal(map[string]any{
+			"model": "gemini-4-neon", "stream": true, "messages": messages,
+			"tools": []any{map[string]any{"type": "function", "function": map[string]any{"name": "status", "parameters": map[string]any{"type": "object"}}}},
+		})
+		require.NoError(t, err)
+		c, recorder := newAntigravityCompatContext(http.MethodPost, "/v1/chat/completions", body)
+		_, err = svc.ForwardAsChatCompletions(context.Background(), c, account, body, nil)
+		require.NoError(t, err)
+		return collectSSEDataPayloads(t, recorder.Body.String())
+	}
+
+	var reasoning, callID, name, args string
+	for _, chunk := range streamTurn() {
+		delta := gjson.Get(chunk, "choices.0.delta")
+		require.Empty(t, delta.Get("content").String())
+		reasoning += delta.Get("reasoning_content").String()
+		call := delta.Get("tool_calls.0")
+		callID += call.Get("id").String()
+		name += call.Get("function.name").String()
+		args += call.Get("function.arguments").String()
+	}
+	require.Equal(t, "check status", reasoning)
+	require.NotEmpty(t, callID)
+	require.Equal(t, "status", name)
+	require.JSONEq(t, "{}", args)
+	messages = append(messages,
+		map[string]any{"role": "assistant", "reasoning_content": reasoning, "tool_calls": []any{map[string]any{
+			"type": "function", "id": callID, "function": map[string]any{"name": name, "arguments": args},
+		}}},
+		map[string]any{"role": "tool", "tool_call_id": callID, "content": "ok"},
+	)
+	var reply, summary string
+	for _, chunk := range streamTurn() {
+		delta := gjson.Get(chunk, "choices.0.delta")
+		reply += delta.Get("content").String()
+		summary += delta.Get("reasoning_content").String()
+	}
+	require.Equal(t, "ready", reply)
+	require.Equal(t, "status received", summary)
+	require.Len(t, upstream.requestBodies, 2)
+	turns := gjson.GetBytes(upstream.requestBodies[1], "request.contents").Array()
+	require.Len(t, turns, 3)
+	require.NotContains(t, turns[1].Raw, reasoning)
+	require.Equal(t, "model", turns[1].Get("role").String())
+	require.Equal(t, name, turns[1].Get("parts.0.functionCall.name").String())
+	require.Equal(t, name, turns[2].Get("parts.0.functionResponse.name").String())
+	require.Equal(t, "ok", turns[2].Get("parts.0.functionResponse.response.content").String())
+}
+
 func TestAntigravityCompatChatStreamMapsToolCallAndUsage(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, nil)
