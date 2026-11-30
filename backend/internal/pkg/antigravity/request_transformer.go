@@ -303,6 +303,9 @@ var systemIdentityOpeners = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)^[ \t\r\n]*You are Codex,? (?:a coding agent |an agent )?based on GPT-[0-9]+(?:\.[0-9]+)*(?:-[a-z0-9]+)*\.?`),
 	regexp.MustCompile(`(?i)^[ \t\r\n]*You are Codex, a coding agent\.`),
 	regexp.MustCompile(`(?i)^[ \t\r\n]*You are GPT-[0-9]+(?:\.[0-9]+)*(?:-[a-z0-9]+)* running in the Codex CLI\.?`),
+	// DeepSeek Harness opener: the Antigravity upstream answers a system instruction
+	// carrying it with a misleading 429 RESOURCE_EXHAUSTED.
+	regexp.MustCompile(`(?i)^[ \t\r\n]*You are an AI agent powered by DeepSeek Harness\.?`),
 }
 
 // NeutralizeSystemIdentity removes leading client attribution and rewrites a

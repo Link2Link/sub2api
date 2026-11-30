@@ -137,6 +137,21 @@ func TestNeutralizeClaudeIdentity(t *testing.T) {
 			text: "\n  You are a Claude agent, built on Anthropic's Claude Agent SDK.\nRest.",
 			want: "You are an AI agent.\nRest.",
 		},
+		{
+			name: "deepseek harness opener",
+			text: "You are an AI agent powered by DeepSeek Harness.\n\nYou are a coding agent powered by the gemini-4-hydrogen model.",
+			want: "You are an AI agent.\n\nYou are a coding agent powered by the gemini-4-hydrogen model.",
+		},
+		{
+			name: "deepseek harness opener with comma",
+			text: "You are an AI agent powered by DeepSeek Harness, working in a terminal.",
+			want: "You are an AI agent, working in a terminal.",
+		},
+		{
+			name: "deepseek harness mention inside instructions",
+			text: "Use the DeepSeek Harness tools. You are an AI agent powered by DeepSeek Harness.",
+			want: "Use the DeepSeek Harness tools. You are an AI agent powered by DeepSeek Harness.",
+		},
 		// User instructions that merely mention the vendor must stay untouched:
 		// they are content, not a client identity declaration.
 		{
@@ -208,5 +223,38 @@ func TestTransformClaudeToGemini_IdentitySystemBlock(t *testing.T) {
 		require.NotContains(t, text, "Claude")
 		require.NotContains(t, text, "Anthropic")
 	}
+	require.Equal(t, userText, got.Request.Contents[0].Parts[0].Text)
+}
+
+// DeepSeek Harness opens its system prompt with this sentence; the Antigravity
+// upstream rejects such a system instruction with a misleading 429
+// RESOURCE_EXHAUSTED, so it must reach the upstream as "You are an AI agent.".
+func TestTransformClaudeToGemini_DeepSeekHarnessIdentity(t *testing.T) {
+	const (
+		identity = "You are an AI agent powered by DeepSeek Harness."
+		rest     = "\n\nYou are a coding agent powered by the gemini-4-hydrogen model."
+		userText = "Is DeepSeek Harness running?"
+	)
+	systemJSON, err := json.Marshal(identity + rest)
+	require.NoError(t, err)
+	userJSON, err := json.Marshal(userText)
+	require.NoError(t, err)
+	input := &ClaudeRequest{
+		Model:    "gemini-4-hydrogen",
+		System:   systemJSON,
+		Messages: []ClaudeMessage{{Role: "user", Content: userJSON}},
+	}
+	body, err := TransformClaudeToGeminiWithOptions(input, "test-project", input.Model, TransformOptions{})
+	require.NoError(t, err)
+	var got V1InternalRequest
+	require.NoError(t, json.Unmarshal(body, &got))
+
+	var texts []string
+	for _, part := range got.Request.SystemInstruction.Parts {
+		if part.Text != "\n--- [SYSTEM_PROMPT_END] ---" {
+			texts = append(texts, part.Text)
+		}
+	}
+	require.Equal(t, []string{"You are an AI agent." + rest}, texts)
 	require.Equal(t, userText, got.Request.Contents[0].Parts[0].Text)
 }
