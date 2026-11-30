@@ -96,7 +96,9 @@ func TestFoldAntigravityClientSystemInstruction(t *testing.T) {
 			}
 			var request map[string]any
 			require.NoError(t, json.Unmarshal(got, &request))
-			require.Equal(t, tt.system, request["systemInstruction"].(map[string]any)["parts"])
+			systemInstruction, ok := request["systemInstruction"].(map[string]any)
+			require.True(t, ok)
+			require.Equal(t, tt.system, systemInstruction["parts"])
 			require.Equal(t, tt.contents, request["contents"])
 			require.NotContains(t, request, "system_instruction")
 		})
