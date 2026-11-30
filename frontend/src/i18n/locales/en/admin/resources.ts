@@ -569,6 +569,7 @@ export default {
         userCount: '{count} users',
         columns: {
           user: 'User',
+          username: 'Username',
           requests: 'Requests',
           inputTokens: 'Input Tokens',
           outputTokens: 'Output Tokens',
