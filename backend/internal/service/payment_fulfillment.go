@@ -396,6 +396,9 @@ func validatePaymentRedeemCode(o *dbent.PaymentOrder, code *RedeemCode) error {
 	if o == nil || code == nil {
 		return errors.New("payment redeem code validation requires an order and code")
 	}
+	if code.MaxUses > 1 {
+		return fmt.Errorf("payment requires single-use code for order %d", o.ID)
+	}
 	if code.Code != o.RechargeCode {
 		return fmt.Errorf("payment redeem code mismatch for order %d", o.ID)
 	}

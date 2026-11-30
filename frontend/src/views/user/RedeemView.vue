@@ -513,7 +513,14 @@ const handleRedeem = async () => {
     // Show success toast
     appStore.showSuccess(t('redeem.codeRedeemSuccess'))
   } catch (error: any) {
-    errorMessage.value = error.response?.data?.detail || t('redeem.failedToRedeem')
+    const reasonKeys: Record<string, string> = {
+      REDEEM_CODE_ALREADY_CLAIMED: 'redeem.alreadyClaimed',
+      REDEEM_CODE_EXHAUSTED: 'redeem.exhausted',
+      REDEEM_CODE_EXPIRED: 'redeem.expiredCode',
+      REDEEM_CODE_DISABLED: 'redeem.disabledCode'
+    }
+    const key = reasonKeys[error.reason]
+    errorMessage.value = key ? t(key) : (error.response?.data?.detail || error.message || t('redeem.failedToRedeem'))
 
     appStore.showError(t('redeem.redeemFailed'))
   } finally {

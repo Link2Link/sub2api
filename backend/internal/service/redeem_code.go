@@ -6,7 +6,15 @@ import (
 	"time"
 )
 
+type RedeemClaim struct {
+	UserID int64     `json:"user_id"`
+	Email  string    `json:"email"`
+	UsedAt time.Time `json:"used_at"`
+}
+
 type RedeemCode struct {
+	MaxUses   int
+	UsedCount int
 	ID        int64
 	Code      string
 	Type      string

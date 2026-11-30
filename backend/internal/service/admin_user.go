@@ -1268,6 +1268,16 @@ func (s *adminServiceImpl) GetRedeemCode(ctx context.Context, id int64) (*Redeem
 }
 
 func (s *adminServiceImpl) GenerateRedeemCodes(ctx context.Context, input *GenerateRedeemCodesInput) ([]RedeemCode, error) {
+	maxUses := 1
+	if input.MaxUses != nil {
+		maxUses = *input.MaxUses
+	}
+	if maxUses < 1 || maxUses > 2147483647 {
+		return nil, infraerrors.BadRequest("REDEEM_CODE_MAX_USES_INVALID", "max_uses must be a positive 32-bit integer")
+	}
+	if input.Type == RedeemTypeInvitation && maxUses != 1 {
+		return nil, infraerrors.BadRequest("REDEEM_CODE_INVITATION_SINGLE_USE", "invitation codes must be single-use")
+	}
 	if input.ExpiresAt != nil && !input.ExpiresAt.After(time.Now()) {
 		return nil, ErrRedeemCodeExpired
 	}
@@ -1295,6 +1305,7 @@ func (s *adminServiceImpl) GenerateRedeemCodes(ctx context.Context, input *Gener
 		}
 		code := RedeemCode{
 			Code:      codeValue,
+			MaxUses:   maxUses,
 			Type:      input.Type,
 			Value:     input.Value,
 			Status:    StatusUnused,
@@ -1331,13 +1342,9 @@ func (s *adminServiceImpl) BatchDeleteRedeemCodes(ctx context.Context, ids []int
 }
 
 func (s *adminServiceImpl) ExpireRedeemCode(ctx context.Context, id int64) (*RedeemCode, error) {
-	code, err := s.redeemCodeRepo.GetByID(ctx, id)
-	if err != nil {
+	status := StatusExpired
+	if _, err := s.redeemCodeRepo.BatchUpdate(ctx, []int64{id}, RedeemCodeBatchUpdateFields{Status: &status}); err != nil {
 		return nil, err
 	}
-	code.Status = StatusExpired
-	if err := s.redeemCodeRepo.Update(ctx, code); err != nil {
-		return nil, err
-	}
-	return code, nil
+	return s.redeemCodeRepo.GetByID(ctx, id)
 }

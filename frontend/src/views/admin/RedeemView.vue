@@ -141,7 +141,7 @@
             </span>
           </template>
 
-          <template #cell-status="{ value }">
+          <template #cell-status="{ value, row }">
             <span
               :class="[
                 'badge',
@@ -152,10 +152,16 @@
                     : 'badge-danger'
               ]"
             >
-              {{ t('admin.redeem.status.' + value) }}
+              {{ value === 'unused' && row.used_count > 0 ? t('admin.redeem.partiallyUsed') : t('admin.redeem.status.' + value) }}
             </span>
           </template>
 
+          <template #cell-used_count="{ row }">
+            <button v-if="row.used_count > 0" class="text-primary-600 underline" :title="t('admin.redeem.claims')" @click="loadClaims(row)">
+              {{ row.used_count }} / {{ row.max_uses }}
+            </button>
+            <span v-else>0 / {{ row.max_uses ?? 1 }}</span>
+          </template>
           <template #cell-used_by="{ value, row }">
             <span class="text-sm text-gray-500 dark:text-dark-400">
               {{ row.user?.email || (value ? t('admin.redeem.userPrefix', { id: value }) : '-') }}
@@ -184,7 +190,7 @@
           <template #cell-actions="{ row }">
             <div class="flex items-center space-x-2">
               <button
-                v-if="row.status === 'unused'"
+                v-if="row.status === 'unused' && !row.used_count"
                 @click="handleDelete(row)"
                 class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400"
               >
@@ -272,12 +278,25 @@
       @cancel="showDeleteUnusedDialog = false"
     />
 
+    <BaseDialog :show="!!claimCode" :title="t('admin.redeem.claims')" @close="claimCode = null">
+      <code class="text-sm">{{ claimCode?.code }}</code>
+      <p v-if="claimLoading" class="py-3">{{ t('common.loading') }}</p>
+      <ul v-else class="divide-y dark:divide-dark-600">
+        <li v-for="claim in claimRows" :key="claim.user_id" class="flex justify-between gap-2 py-2 text-sm">
+          <span>{{ claim.email || t('admin.redeem.userPrefix', { id: claim.user_id }) }}</span>
+          <span>{{ formatDateTime(claim.used_at) }}</span>
+        </li>
+      </ul>
+      <Pagination v-if="claimTotal > claimPageSize" :page="claimPage" :page-size="claimPageSize" :total="claimTotal"
+        :show-page-size-selector="false" @update:page="claimCode && loadClaims(claimCode, $event)" />
+    </BaseDialog>
+
     <!-- Generate Codes Dialog -->
     <Teleport to="body">
       <div v-if="showGenerateDialog" class="fixed inset-0 z-50 flex items-center justify-center">
         <div class="fixed inset-0 bg-black/50" @click="showGenerateDialog = false"></div>
         <div
-          class="relative z-10 w-full max-w-md rounded-xl bg-white p-6 shadow-xl dark:bg-dark-800"
+          class="relative z-10 max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl bg-white p-6 shadow-xl dark:bg-dark-800"
         >
           <h2 class="mb-4 text-lg font-semibold text-gray-900 dark:text-white">
             {{ t('admin.redeem.generateCodesTitle') }}
@@ -384,6 +403,11 @@
                 class="input mt-2"
                 :placeholder="t('admin.redeem.customExpiryDays')"
               />
+            </div>
+            <div v-if="generateForm.type !== 'invitation'">
+              <label for="redeem-max-uses" class="input-label">{{ t('admin.redeem.maxUses') }}</label>
+              <input id="redeem-max-uses" v-model.number="generateForm.max_uses" type="number"
+                min="1" max="2147483647" step="1" required class="input" />
             </div>
             <div>
               <label class="input-label">{{ t('admin.redeem.count') }}</label>
@@ -625,6 +649,7 @@ import {
 } from '@/utils/format'
 import type {
   RedeemCode,
+  RedeemClaim,
   RedeemCodeType,
   Group,
   GroupPlatform,
@@ -636,6 +661,7 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/DataTable.vue'
 import Pagination from '@/components/common/Pagination.vue'
+import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
 import GroupBadge from '@/components/common/GroupBadge.vue'
@@ -654,6 +680,36 @@ interface GroupOption {
   platform: GroupPlatform
   subscriptionType: SubscriptionType
   rate: number
+}
+
+const claimCode = ref<RedeemCode | null>(null)
+const claimRows = ref<RedeemClaim[]>([])
+const claimPage = ref(1)
+const claimTotal = ref(0)
+const claimLoading = ref(false)
+const claimPageSize = 20
+
+async function loadClaims(code: RedeemCode, page = 1) {
+  claimCode.value = code
+  claimPage.value = page
+  claimRows.value = []
+  claimTotal.value = 0
+  claimLoading.value = true
+  const isCurrent = () => claimCode.value?.id === code.id && claimPage.value === page
+  try {
+    const data = await adminAPI.redeem.listClaims(code.id, page, claimPageSize)
+    if (isCurrent()) {
+      claimRows.value = data.items
+      claimTotal.value = data.total
+    }
+  } catch {
+    if (isCurrent()) {
+      appStore.showError(t('admin.redeem.failedToLoad'))
+      claimCode.value = null
+    }
+  } finally {
+    if (isCurrent()) claimLoading.value = false
+  }
 }
 
 const showGenerateDialog = ref(false)
@@ -733,6 +789,7 @@ const columns = computed<Column[]>(() => [
   { key: 'type', label: t('admin.redeem.columns.type'), sortable: true },
   { key: 'value', label: t('admin.redeem.columns.value'), sortable: true },
   { key: 'status', label: t('admin.redeem.columns.status'), sortable: true },
+  { key: 'used_count', label: t('admin.redeem.claimProgress') },
   { key: 'used_by', label: t('admin.redeem.columns.usedBy') },
   { key: 'used_at', label: t('admin.redeem.columns.usedAt'), sortable: true },
   { key: 'expires_at', label: t('admin.redeem.columns.expiresAt'), sortable: true },
@@ -839,6 +896,7 @@ const generateForm = reactive({
   type: 'balance' as RedeemCodeType,
   value: 10,
   count: 1,
+  max_uses: 1,
   group_id: null as number | null,
   validity_days: 30,
   expiry_option: 'never' as RedeemCodeExpiryOption,
@@ -1046,12 +1104,14 @@ const handleGenerateCodes = async () => {
       generateForm.value,
       generateForm.type === 'subscription' ? generateForm.group_id : undefined,
       generateForm.type === 'subscription' ? generateForm.validity_days : undefined,
-      expiresInDays
+      expiresInDays,
+      generateForm.type === 'invitation' ? 1 : generateForm.max_uses
     )
     showGenerateDialog.value = false
     generatedCodes.value = result
     showResultDialog.value = true
     // 重置表单
+    generateForm.max_uses = 1
     generateForm.group_id = null
     generateForm.validity_days = 30
     generateForm.expiry_option = 'never'
@@ -1120,7 +1180,7 @@ const confirmDeleteUnused = async () => {
   try {
     // Get all unused codes and delete them
     const unusedCodesResponse = await adminAPI.redeem.list(1, 1000, { status: 'unused' })
-    const unusedCodeIds = unusedCodesResponse.items.map((code) => code.id)
+    const unusedCodeIds = unusedCodesResponse.items.filter((code) => !code.used_count).map((code) => code.id)
 
     if (unusedCodeIds.length === 0) {
       appStore.showInfo(t('admin.redeem.noUnusedCodes'))

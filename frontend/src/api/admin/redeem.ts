@@ -6,6 +6,7 @@
 import { apiClient } from '../client'
 import type {
   RedeemCode,
+  RedeemClaim,
   GenerateRedeemCodesRequest,
   BatchUpdateRedeemCodeFields,
   RedeemCodeType,
@@ -70,13 +71,16 @@ export async function generate(
   value: number,
   groupId?: number | null,
   validityDays?: number,
-  expiresInDays?: number | null
+  expiresInDays?: number | null,
+  maxUses = 1
 ): Promise<RedeemCode[]> {
   const payload: GenerateRedeemCodesRequest = {
     count,
     type,
     value
   }
+
+  if (maxUses !== 1) payload.max_uses = maxUses
 
   // 订阅类型专用字段
   if (type === 'subscription') {
@@ -191,7 +195,15 @@ export async function exportCodes(filters?: {
   return response.data
 }
 
+export async function listClaims(id: number, page: number, pageSize: number) {
+  const { data } = await apiClient.get<PaginatedResponse<RedeemClaim>>(`/admin/redeem-codes/${id}/claims`, {
+    params: { page, page_size: pageSize }
+  })
+  return data
+}
+
 export const redeemAPI = {
+  listClaims,
   list,
   getById,
   generate,

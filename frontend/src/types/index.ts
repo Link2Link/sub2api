@@ -1956,7 +1956,15 @@ export interface UsageCleanupTask {
   updated_at: string
 }
 
+export interface RedeemClaim {
+  user_id: number
+  email: string
+  used_at: string
+}
+
 export interface RedeemCode {
+  max_uses?: number
+  used_count?: number
   id: number
   code: string
   type: RedeemCodeType
@@ -1975,6 +1983,7 @@ export interface RedeemCode {
 }
 
 export interface GenerateRedeemCodesRequest {
+  max_uses?: number
   count: number
   type: RedeemCodeType
   value: number

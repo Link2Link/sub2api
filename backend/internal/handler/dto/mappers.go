@@ -641,6 +641,8 @@ func RedeemCodeFromServiceAdmin(rc *service.RedeemCode) *AdminRedeemCode {
 	}
 	return &AdminRedeemCode{
 		RedeemCode: redeemCodeFromServiceBase(rc),
+		MaxUses:    rc.MaxUses,
+		UsedCount:  rc.UsedCount,
 		Notes:      rc.Notes,
 	}
 }

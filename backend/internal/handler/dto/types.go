@@ -538,6 +538,8 @@ type RedeemCode struct {
 // AdminRedeemCode 是管理员接口使用的 redeem code DTO（包含 notes 等字段）。
 // 注意：普通用户接口不得返回 notes 等内部信息。
 type AdminRedeemCode struct {
+	MaxUses   int `json:"max_uses"`
+	UsedCount int `json:"used_count"`
 	RedeemCode
 
 	Notes string `json:"notes"`
