@@ -3377,6 +3377,38 @@ func (h *AccountHandler) GetAntigravityDefaultModelMapping(c *gin.Context) {
 	response.Success(c, domain.DefaultAntigravityModelMapping)
 }
 
+// GetGrokSupportedModels returns the Grok model catalog used by the admin
+// "fill latest supported models" action: the account's fresh upstream
+// observation when available, otherwise the built-in xAI catalog. It never
+// contacts the upstream; use models/sync-upstream for a live refresh.
+// GET /api/v1/admin/accounts/grok/supported-models?account_id=:id
+func (h *AccountHandler) GetGrokSupportedModels(c *gin.Context) {
+	rawAccountID := strings.TrimSpace(c.Query("account_id"))
+	if rawAccountID == "" {
+		response.Success(c, service.BuiltinGrokSupportedModels())
+		return
+	}
+	accountID, err := strconv.ParseInt(rawAccountID, 10, 64)
+	if err != nil || accountID <= 0 {
+		response.BadRequest(c, "Invalid account ID")
+		return
+	}
+	account, err := h.adminService.GetAccount(c.Request.Context(), accountID)
+	if err != nil || account == nil {
+		response.NotFound(c, "Account not found")
+		return
+	}
+	if !account.IsGrok() {
+		response.BadRequest(c, "Account is not a Grok account")
+		return
+	}
+	if h.accountTestService == nil {
+		response.Success(c, service.BuiltinGrokSupportedModels())
+		return
+	}
+	response.Success(c, h.accountTestService.GetGrokSupportedModels(c.Request.Context(), account))
+}
+
 // sanitizeExtraBaseRPM 对 extra map 中的 base_rpm 值进行范围校验和归一化。
 // 负值归零，超过 10000 截断为 10000。extra 为 nil 或不含 base_rpm 时无操作。
 func sanitizeExtraBaseRPM(extra map[string]any) {

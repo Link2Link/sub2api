@@ -14,6 +14,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -579,8 +580,17 @@ func (s *SettingService) MigrateOpenAIAllowClaudeCodeCodexPluginSetting(ctx cont
 	return nil
 }
 
-// MigrateGrokDefaultTextModel upgrades the pre-4.6 built-in default for
-// existing installations. Explicit operator choices are left untouched.
+// MigrateGrokDefaultTextModel keeps the Grok default text model on a model
+// that exists upstream. It runs on every startup:
+//   - A value naming a Grok text model retired upstream is always upgraded to
+//     xai.DefaultTextModel; such a value can never be served.
+//   - Once per installation, the previously shipped built-in defaults
+//     (grok-4.5, grok-4.6) are upgraded to xai.DefaultTextModel. The marker
+//     SettingKeyGrokDefaultTextModelGrok47Migrated records that this ran, so an
+//     operator who later picks grok-4.5 or grok-4.6 again keeps that choice.
+//
+// Other explicit operator choices are left untouched. A missing setting is
+// left for the normal defaults.
 func (s *SettingService) MigrateGrokDefaultTextModel(ctx context.Context) error {
 	if s == nil || s.settingRepo == nil {
 		return nil
@@ -592,20 +602,31 @@ func (s *SettingService) MigrateGrokDefaultTextModel(ctx context.Context) error 
 	defer cancel()
 
 	value, err := s.settingRepo.GetValue(dbCtx, SettingKeyGrokDefaultTextModel)
-	if err != nil {
-		if errors.Is(err, ErrSettingNotFound) {
-			return nil
-		}
+	missing := errors.Is(err, ErrSettingNotFound)
+	if err != nil && !missing {
 		return fmt.Errorf("get %s setting: %w", SettingKeyGrokDefaultTextModel, err)
 	}
-	// Only migrate the value that was previously shipped as the built-in
-	// default. Any other value is an explicit operator choice or a future
-	// default and must remain unchanged.
-	if strings.TrimSpace(value) != "grok-4.5" {
-		return nil
+	trimmed := strings.TrimSpace(value)
+	upgrade := !missing && xai.IsRetiredTextModel(trimmed)
+
+	_, markerErr := s.settingRepo.GetValue(dbCtx, SettingKeyGrokDefaultTextModelGrok47Migrated)
+	markerMissing := errors.Is(markerErr, ErrSettingNotFound)
+	if markerErr != nil && !markerMissing {
+		return fmt.Errorf("get %s setting: %w", SettingKeyGrokDefaultTextModelGrok47Migrated, markerErr)
 	}
-	if err := s.settingRepo.Set(dbCtx, SettingKeyGrokDefaultTextModel, "grok-4.6"); err != nil {
-		return fmt.Errorf("set %s setting: %w", SettingKeyGrokDefaultTextModel, err)
+	if markerMissing && !missing && (trimmed == "grok-4.5" || trimmed == "grok-4.6") {
+		upgrade = true
+	}
+
+	if upgrade && trimmed != xai.DefaultTextModel {
+		if err := s.settingRepo.Set(dbCtx, SettingKeyGrokDefaultTextModel, xai.DefaultTextModel); err != nil {
+			return fmt.Errorf("set %s setting: %w", SettingKeyGrokDefaultTextModel, err)
+		}
+	}
+	if markerMissing {
+		if err := s.settingRepo.Set(dbCtx, SettingKeyGrokDefaultTextModelGrok47Migrated, "true"); err != nil {
+			return fmt.Errorf("set %s setting: %w", SettingKeyGrokDefaultTextModelGrok47Migrated, err)
+		}
 	}
 	return nil
 }

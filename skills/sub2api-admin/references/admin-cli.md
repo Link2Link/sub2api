@@ -242,6 +242,7 @@ node scripts/sub2api-admin.js api POST /admin/accounts/bulk-update \
 - `POST /api/v1/admin/accounts/sync/crs/preview`
 - `POST /api/v1/admin/accounts/sync/crs`
 - `GET /api/v1/admin/accounts/antigravity/default-model-mapping`
+- `GET /api/v1/admin/accounts/grok/supported-models?account_id=:id`（账号 6 小时内上游目录快照优先，否则内置目录；`account_id` 可省略）
 - `GET /api/v1/admin/groups/all`
 - `GET /api/v1/admin/proxies/all`
 - `GET /api/v1/admin/redeem-codes`

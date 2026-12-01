@@ -204,26 +204,69 @@ func TestMigrateCodexBodyFingerprintToSignals(t *testing.T) {
 }
 
 func TestMigrateGrokDefaultTextModel(t *testing.T) {
-	t.Run("upgrades legacy built-in default", func(t *testing.T) {
+	for _, legacy := range []string{"grok-4.5", "grok-4.6", " grok-4.6 "} {
+		t.Run("upgrades legacy built-in default "+legacy+" once", func(t *testing.T) {
+			repo := &codexPolicyMigrationRepoStub{values: map[string]string{
+				SettingKeyGrokDefaultTextModel: legacy,
+			}}
+			svc := NewSettingService(repo, &config.Config{})
+			require.NoError(t, svc.MigrateGrokDefaultTextModel(context.Background()))
+			require.Equal(t, "grok-4.7", repo.values[SettingKeyGrokDefaultTextModel])
+			require.Equal(t, "grok-4.7", repo.sets[SettingKeyGrokDefaultTextModel])
+			require.Equal(t, "true", repo.values[SettingKeyGrokDefaultTextModelGrok47Migrated])
+		})
+	}
+
+	t.Run("operator may pick a legacy default again after the one-shot upgrade", func(t *testing.T) {
 		repo := &codexPolicyMigrationRepoStub{values: map[string]string{
-			SettingKeyGrokDefaultTextModel: "grok-4.5",
+			SettingKeyGrokDefaultTextModel: "grok-4.6",
 		}}
 		svc := NewSettingService(repo, &config.Config{})
 		require.NoError(t, svc.MigrateGrokDefaultTextModel(context.Background()))
+		require.Equal(t, "grok-4.7", repo.values[SettingKeyGrokDefaultTextModel])
+
+		// The operator explicitly switches back; later startups keep it.
+		repo.values[SettingKeyGrokDefaultTextModel] = "grok-4.6"
+		repo.sets = nil
+		require.NoError(t, svc.MigrateGrokDefaultTextModel(context.Background()))
+		require.NoError(t, svc.MigrateGrokDefaultTextModel(context.Background()))
 		require.Equal(t, "grok-4.6", repo.values[SettingKeyGrokDefaultTextModel])
-		require.Equal(t, "grok-4.6", repo.sets[SettingKeyGrokDefaultTextModel])
+		require.Empty(t, repo.sets)
 	})
 
 	t.Run("does not overwrite an explicit model", func(t *testing.T) {
 		repo := &codexPolicyMigrationRepoStub{values: map[string]string{
-			SettingKeyGrokDefaultTextModel: "grok-4.3",
+			SettingKeyGrokDefaultTextModel: "grok-build-0.1",
 		}}
 		svc := NewSettingService(repo, &config.Config{})
 		require.NoError(t, svc.MigrateGrokDefaultTextModel(context.Background()))
-		require.Equal(t, "grok-4.3", repo.values[SettingKeyGrokDefaultTextModel])
+		require.Equal(t, "grok-build-0.1", repo.values[SettingKeyGrokDefaultTextModel])
 		_, wrote := repo.sets[SettingKeyGrokDefaultTextModel]
 		require.False(t, wrote)
+		require.Equal(t, "true", repo.values[SettingKeyGrokDefaultTextModelGrok47Migrated])
 	})
+
+	for _, retired := range []string{"grok-4.3", "grok-4.20-multi-agent-0309", "xai/grok-4.20-reasoning"} {
+		t.Run("upgrades retired model "+retired, func(t *testing.T) {
+			repo := &codexPolicyMigrationRepoStub{values: map[string]string{
+				SettingKeyGrokDefaultTextModel: retired,
+			}}
+			svc := NewSettingService(repo, &config.Config{})
+			require.NoError(t, svc.MigrateGrokDefaultTextModel(context.Background()))
+			require.Equal(t, "grok-4.7", repo.values[SettingKeyGrokDefaultTextModel])
+			require.Equal(t, "grok-4.7", repo.sets[SettingKeyGrokDefaultTextModel])
+		})
+
+		t.Run("upgrades retired model "+retired+" even after the one-shot marker", func(t *testing.T) {
+			repo := &codexPolicyMigrationRepoStub{values: map[string]string{
+				SettingKeyGrokDefaultTextModel:               retired,
+				SettingKeyGrokDefaultTextModelGrok47Migrated: "true",
+			}}
+			svc := NewSettingService(repo, &config.Config{})
+			require.NoError(t, svc.MigrateGrokDefaultTextModel(context.Background()))
+			require.Equal(t, "grok-4.7", repo.values[SettingKeyGrokDefaultTextModel])
+		})
+	}
 
 	t.Run("missing setting is left for normal defaults", func(t *testing.T) {
 		repo := &codexPolicyMigrationRepoStub{values: map[string]string{}}

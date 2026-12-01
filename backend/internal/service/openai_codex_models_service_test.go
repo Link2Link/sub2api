@@ -298,8 +298,8 @@ func TestNewConfiguredCodexModelDescriptorUsesProviderMetadataAndSafeFallback(t 
 	grok45 := newConfiguredCodexModelDescriptor("grok-4.5")
 	require.Equal(t, []string{"low", "medium", "high"}, effortsFromConfiguredCodexLevels(grok45.SupportedReasoningLevels))
 
-	grokNonReasoning := newConfiguredCodexModelDescriptor("grok-4.20-0309-non-reasoning")
-	require.Equal(t, "Grok 4.20 Non Reasoning", grokNonReasoning.DisplayName)
+	grokNonReasoning := newConfiguredCodexModelDescriptor("grok-composer-2.5-fast")
+	require.Equal(t, "Grok Composer 2.5 Fast", grokNonReasoning.DisplayName)
 	require.NotNil(t, grokNonReasoning.DefaultReasoningLevel)
 	require.Equal(t, "none", *grokNonReasoning.DefaultReasoningLevel)
 	require.Equal(t, []configuredCodexReasoningLevel{
@@ -680,8 +680,8 @@ func TestBuildCodexModelsManifestForGroupUsesProviderImageCapabilities(t *testin
 			modalities: []any{"text", "image"},
 		},
 		{
-			name:  "official Grok 4.20 vision model",
-			model: "grok-4.20-0309-reasoning",
+			name:  "official Grok 4.7 vision model",
+			model: "grok-4.7",
 			accounts: []Account{{
 				ID: 23, Platform: PlatformGrok, Type: AccountTypeOAuth,
 			}},

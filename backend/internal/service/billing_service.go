@@ -1437,9 +1437,11 @@ func (s *BillingService) getFallbackPricing(model string) *ModelPricing {
 	}
 
 	switch modelLower {
-	case "grok", "grok-latest", "grok-4.6", "grok-4.6-latest":
+	case "grok-4.6", "grok-4.6-latest":
 		return s.fallbackPrices["grok-4.6"]
-	case "grok-4.7", "grok-4.7-latest":
+	// Bare grok follows the built-in default text model (xai.DefaultTextModel);
+	// grok-latest is pinned to xai.LatestTextModel. Both are grok-4.7.
+	case "grok-4.7", "grok-4.7-latest", "grok", "grok-latest":
 		return s.fallbackPrices["grok-4.7"]
 	// Grok 4.7 Fast IDs (grok-4.7-fast, and the Grok Build ID
 	// grok-4.7-build-fast). Without these cases both fall into the unknown-Grok
@@ -1477,7 +1479,7 @@ func (s *BillingService) grokUnknownTextFamilyFallback(model string) *ModelPrici
 	if s == nil || !isGrokUnknownTextFamilyModel(model) {
 		return nil
 	}
-	return s.fallbackPrices["grok-4.6"]
+	return s.fallbackPrices["grok-4.7"]
 }
 
 func isGrokUnknownTextFamilyModel(model string) bool {

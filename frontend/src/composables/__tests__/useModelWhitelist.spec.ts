@@ -146,16 +146,26 @@ describe('useModelWhitelist', () => {
     ]))
   })
 
-  it('xAI 模型列表包含 Grok 4.5 官方模型和别名', () => {
+  it('xAI 静态回退列表只含官方模型 ID，不含兼容别名', () => {
     const models = getModelsByPlatform('grok')
 
+    expect(models).toContain('grok-4.7')
+    expect(models).toContain('grok-4.7-build-fast')
+    expect(models).toContain('grok-composer-2.5-fast')
     expect(models).toContain('grok-4.6')
-    expect(models).toContain('grok-4.6-latest')
     expect(models).toContain('grok-4.5')
-    expect(models).toContain('grok-4.5-latest')
-    expect(models).toContain('grok-build-latest')
     expect(models).toContain('grok-imagine-image-2.0')
     expect(models).toContain('grok-imagine-video-1.5')
+    for (const alias of ['grok-latest', 'grok-4.6-latest', 'grok-4.5-latest', 'grok-build-latest', 'grok-4.20-reasoning', 'grok-4.20-multi-agent', 'grok-imagine']) {
+      expect(models).not.toContain(alias)
+    }
+    for (const retired of ['grok-4.3', 'grok-4.20-0309-reasoning', 'grok-4.20-0309-non-reasoning', 'grok-4.20-multi-agent-0309']) {
+      expect(models).not.toContain(retired)
+    }
+    expect(getPresetMappingsByPlatform('grok').some(preset => preset.to.startsWith('grok-4.20') || preset.to === 'grok-4.3')).toBe(false)
+    expect(getPresetMappingsByPlatform('grok')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ from: 'grok-latest', to: 'grok-4.7' })
+    ]))
   })
 
   it('combined 模式支持 Grok 4.5 官方别名映射', () => {
@@ -177,12 +187,15 @@ describe('useModelWhitelist', () => {
     })
   })
 
-  it('grok 模型列表包含 Composer 默认项和兼容别名', () => {
+  it('grok 模型列表包含 Composer 官方模型，兼容别名交给映射预设', () => {
     const models = getModelsByPlatform('grok')
 
     expect(models).toContain('grok-composer-2.5-fast')
     expect(models).not.toContain('grok-composer')
-    expect(models).toContain('composer-2.5')
+    expect(models).not.toContain('composer-2.5')
+    expect(getPresetMappingsByPlatform('grok')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ from: 'composer-2.5', to: 'grok-composer-2.5-fast' })
+    ]))
   })
 
   it('gemini 模型列表包含原生生图模型', () => {

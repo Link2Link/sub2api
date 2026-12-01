@@ -518,8 +518,14 @@ const (
 	SettingKeyChannelMonitorHideUserRanking = "channel_monitor_hide_user_ranking"
 
 	// SettingKeyGrokDefaultTextModel is the fallback Grok text model for empty
-	// request models and built-in Grok aliases (e.g. "grok" → this id). Default grok-4.5.
+	// request models and the bare "grok" alias. Default xai.DefaultTextModel (grok-4.7).
 	SettingKeyGrokDefaultTextModel = "grok_default_text_model"
+
+	// SettingKeyGrokDefaultTextModelGrok47Migrated marks that the one-shot
+	// upgrade of the previously shipped built-in defaults (grok-4.5 / grok-4.6)
+	// to grok-4.7 has run. Afterwards operators may pick those models again
+	// explicitly without the startup migration overwriting them.
+	SettingKeyGrokDefaultTextModelGrok47Migrated = "grok_default_text_model_grok47_migrated"
 
 	// SettingKeyGrokCrossClientModelMapEnabled, when true, includes gpt-*/codex-*/o*/claude-*
 	// wildcards in the default Grok account model_mapping so foreign client model names

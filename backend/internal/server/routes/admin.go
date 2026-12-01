@@ -432,6 +432,8 @@ func registerAccountRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAu
 
 		// Antigravity 默认模型映射
 		accounts.GET("/antigravity/default-model-mapping", h.Admin.Account.GetAntigravityDefaultModelMapping)
+		// Grok 支持模型目录（账号 6h 内上游快照优先，否则内置目录）
+		accounts.GET("/grok/supported-models", h.Admin.Account.GetGrokSupportedModels)
 
 		// Spark 影子账号
 		accounts.POST("/:id/shadow", h.Admin.OpenAIOAuth.CreateShadow)

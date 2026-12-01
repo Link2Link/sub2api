@@ -790,6 +790,28 @@ export async function getAntigravityDefaultModelMapping(): Promise<Record<string
   return data
 }
 
+export interface GrokSupportedModelsResult {
+  models: string[]
+  /** upstream: 账号 6 小时内的上游目录快照；builtin: 后端内置目录 */
+  source: 'upstream' | 'builtin'
+  fetched_at?: string
+  expires_at?: string
+}
+
+/**
+ * Get the Grok model catalog behind "fill latest supported models".
+ * With an account ID the backend prefers that account's fresh upstream
+ * snapshot; otherwise (or when stale) it returns the built-in catalog.
+ * Never contacts the upstream — use syncUpstreamModels for a live refresh.
+ */
+export async function getGrokSupportedModels(accountId?: number): Promise<GrokSupportedModelsResult> {
+  const { data } = await apiClient.get<GrokSupportedModelsResult>(
+    '/admin/accounts/grok/supported-models',
+    accountId ? { params: { account_id: accountId } } : undefined
+  )
+  return data
+}
+
 /**
  * Refresh OpenAI token using refresh token
  * @param refreshToken - The refresh token
@@ -1195,6 +1217,7 @@ export const accountsAPI = {
   importCodexSession,
   createOpenAICodexPAT,
   getAntigravityDefaultModelMapping,
+  getGrokSupportedModels,
   batchDelete,
   batchClearError,
   batchRefresh,

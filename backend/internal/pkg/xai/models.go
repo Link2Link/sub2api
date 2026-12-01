@@ -48,10 +48,15 @@ type Model struct {
 	DisplayName string `json:"display_name,omitempty"`
 }
 
-// DefaultTextModel is the built-in fallback for empty model fields and Grok
-// text aliases (e.g. "grok", "grok-latest"). Operators may override the runtime
-// default via settings key grok_default_text_model.
-const DefaultTextModel = "grok-4.6"
+// DefaultTextModel is the built-in fallback for empty model fields and the
+// bare "grok" alias. Operators may override the runtime default via settings
+// key grok_default_text_model.
+const DefaultTextModel = "grok-4.7"
+
+// LatestTextModel is the fixed target of the "grok-latest" alias: the newest
+// Grok text model. Unlike bare "grok" it does not follow the runtime default,
+// even when it currently names the same model as DefaultTextModel.
+const LatestTextModel = "grok-4.7"
 
 // Official Imagine model IDs (https://docs.x.ai/docs/models).
 const (
@@ -66,10 +71,10 @@ const (
 // ModelMappingOptions controls optional expansions of the default mapping.
 // Cross-client wildcards (gpt-*/claude-*) default ON via settings
 // grok_cross_client_model_map_enabled so Codex/Claude clients keep working
-// against Grok groups (map to DefaultText / grok-4.6). Operators may disable.
+// against Grok groups (map to DefaultText / grok-4.7). Operators may disable.
 type ModelMappingOptions struct {
 	// DefaultText is the target for empty models and optional cross-client maps.
-	// Empty → DefaultTextModel (grok-4.6).
+	// Empty → DefaultTextModel (grok-4.7).
 	DefaultText string
 	// EnableCrossClientMap merges gpt-*/codex-*/o*/claude-* → DefaultText.
 	EnableCrossClientMap bool
@@ -84,15 +89,16 @@ func (o ModelMappingOptions) defaultText() string {
 
 var defaultModels = []Model{
 	// Text
+	// grok-4.3 and the grok-4.20-0309 family are retired upstream and are no
+	// longer advertised, accepted by the default mapping, or aliased.
 	{ID: "grok-4.7", Object: "model", Type: "model", OwnedBy: "xai", DisplayName: "Grok 4.7"},
+	// Grok 4.7 Fast as exposed to Grok Build: the same model on faster
+	// infrastructure, billed on the Grok 4.7 Fast card.
+	{ID: "grok-4.7-build-fast", Object: "model", Type: "model", OwnedBy: "xai", DisplayName: "Grok 4.7 Build Fast"},
 	{ID: "grok-4.6", Object: "model", Type: "model", OwnedBy: "xai", DisplayName: "Grok 4.6"},
 	{ID: "grok-4.5", Object: "model", Type: "model", OwnedBy: "xai", DisplayName: "Grok 4.5"},
-	{ID: "grok-4.3", Object: "model", Type: "model", OwnedBy: "xai", DisplayName: "Grok 4.3"},
 	{ID: "grok-build-0.1", Object: "model", Type: "model", OwnedBy: "xai", DisplayName: "Grok Build 0.1"},
 	{ID: "grok-composer-2.5-fast", Object: "model", Type: "model", OwnedBy: "xai", DisplayName: "Grok Composer 2.5 Fast"},
-	{ID: "grok-4.20-0309-reasoning", Object: "model", Type: "model", OwnedBy: "xai", DisplayName: "Grok 4.20 Reasoning"},
-	{ID: "grok-4.20-0309-non-reasoning", Object: "model", Type: "model", OwnedBy: "xai", DisplayName: "Grok 4.20 Non Reasoning"},
-	{ID: "grok-4.20-multi-agent-0309", Object: "model", Type: "model", OwnedBy: "xai", DisplayName: "Grok 4.20 Multi Agent"},
 	// Imagine
 	{ID: DefaultImagineImageQualityModel, Object: "model", Type: "model", OwnedBy: "xai", DisplayName: "Grok Imagine Image Quality"},
 	{ID: DefaultImagineImageFastModel, Object: "model", Type: "model", OwnedBy: "xai", DisplayName: "Grok Imagine Image"},
@@ -105,31 +111,45 @@ var defaultModels = []Model{
 // accepted by the Responses path: client-facing / undated aliases → canonical
 // upstream ID. Used by DefaultModelMapping and IsGrokTextResponsesModelID.
 var grokTextResponsesModelAliases = map[string]string{
-	"grok":                         DefaultTextModel,
-	"grok-latest":                  DefaultTextModel,
-	"grok-4.7":                     "grok-4.7",
-	"grok-4.7-latest":              "grok-4.7",
-	"grok-4.6":                     "grok-4.6",
-	"grok-4.6-latest":              "grok-4.6",
-	"grok-4.5":                     "grok-4.5",
-	"grok-4.5-latest":              "grok-4.5",
-	"grok-4.3":                     "grok-4.3",
-	"grok-4.3-latest":              "grok-4.3",
-	"grok-3-mini":                  "grok-3-mini",
-	"grok-3-mini-fast":             "grok-3-mini-fast",
-	"grok-build":                   "grok-build-0.1",
-	"grok-build-latest":            "grok-build-0.1",
-	"grok-build-0.1":               "grok-build-0.1",
-	"grok-composer-2.5-fast":       "grok-composer-2.5-fast",
-	"grok-composer":                "grok-composer-2.5-fast",
-	"composer-2.5":                 "grok-composer-2.5-fast",
-	"grok-4.20-reasoning":          "grok-4.20-0309-reasoning",
-	"grok-4.20-0309-reasoning":     "grok-4.20-0309-reasoning",
-	"grok-4.20-non-reasoning":      "grok-4.20-0309-non-reasoning",
-	"grok-4.20-0309-non-reasoning": "grok-4.20-0309-non-reasoning",
-	"grok-4.20-multi-agent":        "grok-4.20-multi-agent-0309",
-	"grok-4.20-multi-agent-latest": "grok-4.20-multi-agent-0309",
-	"grok-4.20-multi-agent-0309":   "grok-4.20-multi-agent-0309",
+	"grok":                   DefaultTextModel,
+	"grok-latest":            LatestTextModel,
+	"grok-4.7":               "grok-4.7",
+	"grok-4.7-latest":        "grok-4.7",
+	"grok-4.7-build-fast":    "grok-4.7-build-fast",
+	"grok-4.6":               "grok-4.6",
+	"grok-4.6-latest":        "grok-4.6",
+	"grok-4.5":               "grok-4.5",
+	"grok-4.5-latest":        "grok-4.5",
+	"grok-3-mini":            "grok-3-mini",
+	"grok-3-mini-fast":       "grok-3-mini-fast",
+	"grok-build":             "grok-build-0.1",
+	"grok-build-latest":      "grok-build-0.1",
+	"grok-build-0.1":         "grok-build-0.1",
+	"grok-composer-2.5-fast": "grok-composer-2.5-fast",
+	"grok-composer":          "grok-composer-2.5-fast",
+	"composer-2.5":           "grok-composer-2.5-fast",
+}
+
+// retiredTextModels lists Grok text model IDs, including their former
+// client aliases, that xAI has retired upstream. They are no longer part of
+// the catalog or default mapping; settings that still name one are upgraded.
+var retiredTextModels = map[string]struct{}{
+	"grok-4.3":                     {},
+	"grok-4.3-latest":              {},
+	"grok-4.20-0309-reasoning":     {},
+	"grok-4.20-0309-non-reasoning": {},
+	"grok-4.20-multi-agent-0309":   {},
+	"grok-4.20-reasoning":          {},
+	"grok-4.20-non-reasoning":      {},
+	"grok-4.20-multi-agent":        {},
+	"grok-4.20-multi-agent-latest": {},
+}
+
+// IsRetiredTextModel reports whether model names a Grok text model retired
+// upstream (provider prefixes and case are ignored).
+func IsRetiredTextModel(model string) bool {
+	_, ok := retiredTextModels[strings.ToLower(StripGrokProviderPrefix(model))]
+	return ok
 }
 
 func DefaultModels() []Model {
@@ -163,8 +183,9 @@ func ModelMappingWithOptions(opts ModelMappingOptions) map[string]string {
 		mapping[model.ID] = model.ID
 	}
 	for alias, canonical := range grokTextResponsesModelAliases {
-		// Remap aliases that pointed at DefaultTextModel constant to runtime default.
-		if (alias == "grok" || alias == "grok-latest") && canonical == DefaultTextModel {
+		// Bare "grok" follows the runtime default; "grok-latest" stays pinned
+		// to LatestTextModel.
+		if alias == "grok" {
 			mapping[alias] = defaultText
 		} else {
 			mapping[alias] = canonical
@@ -287,7 +308,8 @@ func IsGrokTextResponsesModelID(model string) bool {
 }
 
 // ResolveGrokTextResponsesModelID canonicalizes a Grok text alias before upstream.
-// empty or bare aliases that resolve via DefaultTextModel use defaultText when set.
+// Empty models and the bare "grok" alias use defaultText when set;
+// "grok-latest" always resolves to LatestTextModel.
 func ResolveGrokTextResponsesModelID(model string, defaultText ...string) string {
 	fallback := DefaultTextModel
 	if len(defaultText) > 0 && strings.TrimSpace(defaultText[0]) != "" {
@@ -299,7 +321,7 @@ func ResolveGrokTextResponsesModelID(model string, defaultText ...string) string
 	}
 	normalized := strings.ToLower(StripGrokProviderPrefix(trimmed))
 	if canonical, ok := grokTextResponsesModelAliases[normalized]; ok {
-		if (normalized == "grok" || normalized == "grok-latest") && canonical == DefaultTextModel {
+		if normalized == "grok" {
 			return fallback
 		}
 		return canonical

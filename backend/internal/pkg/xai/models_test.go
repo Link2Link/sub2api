@@ -12,14 +12,14 @@ func TestDefaultModelMappingExcludesCrossClientWildcards(t *testing.T) {
 	SetRuntimeModelMappingOptions(ModelMappingOptions{})
 	mapping := DefaultModelMapping()
 
-	require.Equal(t, "grok-4.6", mapping["grok"])
-	require.Equal(t, "grok-4.6", mapping["grok-latest"])
+	require.Equal(t, "grok-4.7", mapping["grok"])
+	require.Equal(t, "grok-4.7", mapping["grok-latest"])
 	require.Equal(t, "grok-build-0.1", mapping["grok-build"])
 	require.Equal(t, "grok-build-0.1", mapping["grok-build-latest"])
 	require.Equal(t, DefaultImagineImageQualityModel, mapping["grok-imagine-edit"])
 	require.Equal(t, DefaultImagineVideo15Model, mapping["grok-imagine-video-1.5"])
 	require.Equal(t, DefaultImagineVideo15Model, mapping["grok-imagine-video-1.5-preview"])
-	require.Equal(t, "grok-4.6", mapping["xai/grok"])
+	require.Equal(t, "grok-4.7", mapping["xai/grok"])
 
 	// Cross-vendor wildcards must stay opt-in.
 	_, hasGPT := mapping["gpt-*"]
@@ -83,9 +83,35 @@ func TestDefaultModelsIncludesGrok46And47(t *testing.T) {
 
 func TestResolveGrokTextResponsesModelID(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, "grok-4.6", ResolveGrokTextResponsesModelID(""))
-	require.Equal(t, "grok-4.3", ResolveGrokTextResponsesModelID("grok", "grok-4.3"))
-	require.Equal(t, "grok-4.20-multi-agent-0309", ResolveGrokTextResponsesModelID("grok-4.20-multi-agent"))
+	require.Equal(t, "grok-4.7", ResolveGrokTextResponsesModelID(""))
+	require.Equal(t, "grok-4.6", ResolveGrokTextResponsesModelID("grok", "grok-4.6"))
+	require.Equal(t, "grok-composer-2.5-fast", ResolveGrokTextResponsesModelID("composer-2.5"))
+	// Retired models are no longer aliased; they pass through unchanged.
+	require.Equal(t, "grok-4.20-multi-agent", ResolveGrokTextResponsesModelID("grok-4.20-multi-agent"))
+	require.False(t, IsGrokTextResponsesModelID("grok-4.3"))
+}
+
+func TestRetiredGrokTextModelsLeaveCatalog(t *testing.T) {
+	t.Parallel()
+	ids := DefaultModelIDs()
+	for _, required := range []string{"grok-4.7", "grok-4.7-build-fast", "grok-composer-2.5-fast"} {
+		require.Contains(t, ids, required)
+		require.True(t, IsGrokTextResponsesModelID(required), required)
+		require.Equal(t, required, ResolveGrokTextResponsesModelID(required))
+		require.Equal(t, required, DefaultModelMapping()[required])
+	}
+	for _, retired := range []string{"grok-4.3", "grok-4.20-0309-reasoning", "grok-4.20-0309-non-reasoning", "grok-4.20-multi-agent-0309"} {
+		require.NotContains(t, ids, retired)
+		require.True(t, IsRetiredTextModel(retired), retired)
+	}
+	require.True(t, IsRetiredTextModel("XAI/Grok-4.20-Reasoning"))
+	require.True(t, IsRetiredTextModel("grok-4.3-latest"))
+	for _, current := range []string{"grok-4.7", "grok-4.6", "grok-4.5", "grok-build-0.1", "grok-composer-2.5-fast", "grok-3-mini", ""} {
+		require.False(t, IsRetiredTextModel(current), current)
+	}
+	for _, id := range ids {
+		require.False(t, IsRetiredTextModel(id), id)
+	}
 }
 
 func TestExplicitGrok45DoesNotFollowRuntimeDefault(t *testing.T) {
@@ -94,8 +120,23 @@ func TestExplicitGrok45DoesNotFollowRuntimeDefault(t *testing.T) {
 	require.Equal(t, "grok-4.6", ResolveGrokTextResponsesModelID("grok", "grok-4.6"))
 }
 
-func TestBareGrokAliasesFollowGrok46Default(t *testing.T) {
-	require.Equal(t, "grok-4.6", ResolveGrokTextResponsesModelID("grok"))
-	require.Equal(t, "grok-4.6", ResolveGrokTextResponsesModelID("grok-latest"))
+func TestBareGrokAliasFollowsGrok47Default(t *testing.T) {
+	require.Equal(t, "grok-4.7", DefaultTextModel)
+	require.Equal(t, "grok-4.7", ResolveGrokTextResponsesModelID("grok"))
+	require.Equal(t, "grok-4.7", ResolveDefaultTextModel(""))
 	require.Equal(t, "grok-build-0.1", ResolveGrokTextResponsesModelID("grok-build-latest"))
+}
+
+func TestGrokLatestIsPinnedToGrok47(t *testing.T) {
+	require.Equal(t, "grok-4.7", LatestTextModel)
+	require.Equal(t, "grok-4.7", ResolveGrokTextResponsesModelID("grok-latest"))
+	require.Equal(t, "grok-4.7", ResolveGrokTextResponsesModelID("xai/grok-latest"))
+	// The runtime default only moves bare "grok", never "grok-latest".
+	require.Equal(t, "grok-4.7", ResolveGrokTextResponsesModelID("grok-latest", "grok-4.5"))
+	require.Equal(t, "grok-4.5", ResolveGrokTextResponsesModelID("grok", "grok-4.5"))
+
+	mapping := ModelMappingWithOptions(ModelMappingOptions{DefaultText: "grok-4.5"})
+	require.Equal(t, "grok-4.5", mapping["grok"])
+	require.Equal(t, "grok-4.7", mapping["grok-latest"])
+	require.Equal(t, "grok-4.7", mapping["xai/grok-latest"])
 }

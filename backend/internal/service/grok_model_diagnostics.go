@@ -199,9 +199,9 @@ func grokDiagnosticItem(requested, target, state string, catalog map[string]stru
 		item.Status = grokModelDiagnosticStatusOutOfScope
 		return item
 	}
-	// Responses rewrites bare grok / grok-latest to grok-4.5. Chat, Messages,
-	// and the websocket bridge keep the literal alias. Neither generation is
-	// a catalog fact, so do not compare grok-4.5 or grok-4.6.
+	// Responses rewrites bare grok to the runtime default and grok-latest to
+	// grok-4.7. Chat, Messages, and the websocket bridge keep the literal
+	// alias. Neither form is a catalog fact, so do not compare a generation.
 	if grokDiagnosticBareAlias(trimmed) {
 		item.Upstream = trimmed
 		item.Status = grokModelDiagnosticStatusUnverifiable

@@ -47,7 +47,7 @@ func TestOpenAIResponsesWebSocket_CompositeAlias(t *testing.T) {
 				t.Run(platform+"/"+endpoint+"/"+mode, func(t *testing.T) {
 					upstream := "gpt-5.4"
 					if platform == service.PlatformGrok {
-						upstream = "grok-4.3"
+						upstream = "grok-4.6"
 					}
 					got := runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
 						firstPayload:  `{"type":"response.create","model":"public-alias","input":"hi"}`,
@@ -102,7 +102,7 @@ func TestOpenAIResponsesWebSocket_CompositeAdmissionUsesPublicModel(t *testing.T
 
 func TestOpenAIResponsesWebSocket_CompositeModelSwitchRequiresReconnect(t *testing.T) {
 	for _, mode := range []string{service.OpenAIWSIngressModePassthrough, service.OpenAIWSIngressModeDedicated} {
-		for _, model := range []string{"gpt-5.4", "grok-4.3", "unknown-alias"} {
+		for _, model := range []string{"gpt-5.4", "grok-4.6", "unknown-alias"} {
 			t.Run(mode+"/"+model, func(t *testing.T) {
 				runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
 					firstPayload:  `{"type":"response.create","model":"public-alias"}`,
@@ -151,7 +151,7 @@ func TestOpenAIResponsesWebSocket_CompositeDetectorFallback(t *testing.T) {
 func TestOpenAIResponsesWebSocket_CompositeSessionModelSwitchRequiresReconnect(t *testing.T) {
 	runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
 		firstPayload:  `{"type":"response.create","model":"public-alias"}`,
-		midPayload:    `{"type":"session.update","session":{"model":"grok-4.3"}}`,
+		midPayload:    `{"type":"session.update","session":{"model":"grok-4.6"}}`,
 		secondPayload: `{"type":"response.create"}`, group: compositeWSGroup(),
 		compositeResolver:       compositeWSResolver(service.PlatformOpenAI, "responses", "gpt-5.4"),
 		secondTurnCloseExpected: true, closeReason: "model switch requires reconnect",

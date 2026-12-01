@@ -896,7 +896,7 @@ func TestOpenAIGatewayService_SelectAccountWithScheduler_DefaultDisabled_AllowsG
 		&groupID,
 		"",
 		"",
-		"grok-4.3",
+		"grok-4.6",
 		nil,
 		OpenAIUpstreamTransportAny,
 		OpenAIEndpointCapabilityChatCompletions,
@@ -965,7 +965,7 @@ func TestOpenAIGatewayService_SelectAccountWithScheduler_GrokMediaCapabilityFilt
 
 	t.Run("chat remains routable on media-ineligible account", func(t *testing.T) {
 		selection, _, err := newService([]Account{ineligible}).SelectAccountWithSchedulerForCapability(
-			ctx, &groupID, "", "", "grok-4.3", nil,
+			ctx, &groupID, "", "", "grok-4.6", nil,
 			OpenAIUpstreamTransportHTTPSSE, OpenAIEndpointCapabilityChatCompletions,
 			false, false, false, PlatformGrok,
 		)

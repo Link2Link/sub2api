@@ -24,6 +24,7 @@ const {
   checkMixedChannelRiskMock,
   getByIdMock,
   syncUpstreamModelsMock,
+  getGrokSupportedModelsMock,
   showWarningMock,
   showSuccessMock,
   showErrorMock,
@@ -34,6 +35,7 @@ const {
   checkMixedChannelRiskMock: vi.fn(),
   getByIdMock: vi.fn(),
   syncUpstreamModelsMock: vi.fn(),
+  getGrokSupportedModelsMock: vi.fn(),
   showWarningMock: vi.fn(),
   showSuccessMock: vi.fn(),
   showErrorMock: vi.fn(),
@@ -87,6 +89,7 @@ vi.mock('@/api/admin/accounts', () => ({
   getAntigravityDefaultModelMapping: vi.fn(),
   accountsAPI: {
     syncUpstreamModels: syncUpstreamModelsMock,
+    getGrokSupportedModels: getGrokSupportedModelsMock,
     syncUpstreamModelsPreview: vi.fn()
   }
 }))
@@ -244,6 +247,8 @@ describe('EditAccountModal Grok OAuth upstream config', () => {
     getByIdMock.mockResolvedValue({ grok_model_diagnostics: null })
     syncUpstreamModelsMock.mockReset()
     syncUpstreamModelsMock.mockResolvedValue({ models: [], discovery_source: 'upstream' })
+    getGrokSupportedModelsMock.mockReset()
+    getGrokSupportedModelsMock.mockResolvedValue({ models: ['grok-4.7', 'grok-4.6'], source: 'upstream' })
     showWarningMock.mockReset()
     showSuccessMock.mockReset()
     showErrorMock.mockReset()
@@ -1348,7 +1353,7 @@ describe('EditAccountModal Grok OAuth upstream config', () => {
       await vi.waitFor(() => expect(updateAccountMock).toHaveBeenCalledTimes(1))
       expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.model_mapping).toEqual({
         friendly: longTarget,
-        'grok-latest': 'grok-4.5'
+        'grok-latest': 'grok-4.7'
       })
       expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.grok_model_diagnostics).toBeUndefined()
     }
@@ -1443,9 +1448,10 @@ describe('EditAccountModal Grok OAuth upstream config', () => {
       expect(selector.props('modelValue')).toEqual(['listed-model'])
 
       await wrapper.findAll('button').find(button => button.text().includes('admin.accounts.fillRelatedModels'))!.trigger('click')
+      await flushPromises()
+      expect(getGrokSupportedModelsMock).toHaveBeenCalledWith(account.id)
       const filled = selector.props('modelValue') as string[]
-      expect(filled).toContain('listed-model')
-      expect(filled.length).toBeGreaterThan(1)
+      expect(filled).toEqual(['listed-model', 'grok-4.7', 'grok-4.6'])
 
       await wrapper.findAll('button').find(button => button.text().includes('admin.accounts.clearAllModels'))!.trigger('click')
       expect(selector.props('modelValue')).toEqual([])

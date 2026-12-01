@@ -350,8 +350,8 @@ func TestDefaultModelMappingIncludesGrokAliases(t *testing.T) {
 	t.Cleanup(func() { SetRuntimeModelMappingOptions(original) })
 	SetRuntimeModelMappingOptions(ModelMappingOptions{})
 	mapping := DefaultModelMapping()
-	require.Equal(t, "grok-4.6", mapping["grok"])
-	require.Equal(t, "grok-4.6", mapping["grok-latest"])
+	require.Equal(t, "grok-4.7", mapping["grok"])
+	require.Equal(t, "grok-4.7", mapping["grok-latest"])
 	require.Equal(t, "grok-4.6", mapping["grok-4.6"])
 	require.Equal(t, "grok-4.6", mapping["grok-4.6-latest"])
 	require.Equal(t, "grok-4.5", mapping["grok-4.5"])
@@ -360,9 +360,10 @@ func TestDefaultModelMappingIncludesGrokAliases(t *testing.T) {
 	require.Equal(t, "grok-build-0.1", mapping["grok-build-latest"])
 	require.Equal(t, "grok-composer-2.5-fast", mapping["grok-composer"])
 	require.Equal(t, "grok-composer-2.5-fast", mapping["composer-2.5"])
-	require.Equal(t, "grok-4.20-0309-reasoning", mapping["grok-4.20-reasoning"])
-	require.Equal(t, "grok-4.20-0309-non-reasoning", mapping["grok-4.20-non-reasoning"])
-	require.Equal(t, "grok-4.20-multi-agent-0309", mapping["grok-4.20-multi-agent-0309"])
+	for _, retired := range []string{"grok-4.3", "grok-4.3-latest", "grok-4.20-reasoning", "grok-4.20-non-reasoning", "grok-4.20-0309-reasoning", "grok-4.20-multi-agent-0309", "xai/grok-4.3"} {
+		_, ok := mapping[retired]
+		require.False(t, ok, "retired model %s must not be in the default mapping", retired)
+	}
 	require.Equal(t, DefaultImagineImageQualityModel, mapping["grok-imagine"])
 	require.Equal(t, DefaultImagineImageFastModel, mapping["grok-imagine-image"])
 	require.Equal(t, DefaultImagineImageQualityModel, mapping["grok-imagine-image-quality"])

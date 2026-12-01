@@ -96,8 +96,10 @@
     <div class="mb-4 flex flex-wrap gap-2">
       <button
         type="button"
+        data-testid="fill-related-models"
         @click="fillRelated"
-        class="rounded-lg border border-blue-200 px-3 py-1.5 text-sm text-blue-600 hover:bg-blue-50 dark:border-blue-800 dark:text-blue-400 dark:hover:bg-blue-900/30"
+        :disabled="isFillingRelated"
+        class="rounded-lg border border-blue-200 px-3 py-1.5 text-sm text-blue-600 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-blue-800 dark:text-blue-400 dark:hover:bg-blue-900/30"
       >
         {{ t('admin.accounts.fillRelatedModels') }}
       </button>
@@ -150,7 +152,7 @@ import { ref, computed, watch, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { accountsAPI } from '@/api/admin/accounts'
-import type { SyncUpstreamPreviewParams } from '@/api/admin/accounts'
+import type { GrokSupportedModelsResult, SyncUpstreamPreviewParams } from '@/api/admin/accounts'
 import { useClipboard } from '@/composables/useClipboard'
 import ModelIcon from '@/components/common/ModelIcon.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -191,16 +193,27 @@ const isComposing = ref(false)
 const isSyncingUpstream = ref(false)
 let upstreamSyncVersion = 0
 
+// Grok 模型目录以后端为准（账号 6 小时内的上游快照优先，否则内置目录）；
+// 未加载或加载失败时回退到 getModelsByPlatform 的静态列表。
+const GROK_PLATFORMS = new Set(['grok', 'xai'])
+const grokCatalog = ref<string[] | null>(null)
+const isFillingRelated = ref(false)
+let grokCatalogVersion = 0
+
 watch(
   () => props.accountId,
   () => {
     upstreamSyncVersion += 1
     isSyncingUpstream.value = false
+    grokCatalogVersion += 1
+    grokCatalog.value = null
+    isFillingRelated.value = false
   }
 )
 
 onUnmounted(() => {
   upstreamSyncVersion += 1
+  grokCatalogVersion += 1
 })
 
 const normalizedPlatforms = computed(() => {
@@ -231,6 +244,13 @@ const canSyncUpstream = computed(() => {
   return false
 })
 
+const includesGrok = computed(() => normalizedPlatforms.value.some(platform => GROK_PLATFORMS.has(platform)))
+
+const modelsForPlatform = (platform: string): string[] => {
+  if (GROK_PLATFORMS.has(platform) && grokCatalog.value) return grokCatalog.value
+  return getModelsByPlatform(platform)
+}
+
 const availableOptions = computed(() => {
   if (normalizedPlatforms.value.length === 0) {
     return allModels
@@ -238,12 +258,18 @@ const availableOptions = computed(() => {
 
   const allowedModels = new Set<string>()
   for (const platform of normalizedPlatforms.value) {
-    for (const model of getModelsByPlatform(platform)) {
+    for (const model of modelsForPlatform(platform)) {
       allowedModels.add(model)
     }
   }
 
-  return allModels.filter(model => allowedModels.has(model.value))
+  const options = allModels.filter(model => allowedModels.has(model.value))
+  // 上游目录里有、静态列表里没有的 Grok 模型追加在末尾。
+  const listed = new Set(options.map(option => option.value))
+  for (const model of allowedModels) {
+    if (!listed.has(model)) options.push({ value: model, label: model })
+  }
+  return options
 })
 
 const filteredModels = computed(() => {
@@ -257,6 +283,10 @@ const filteredModels = computed(() => {
 const toggleDropdown = () => {
   showDropdown.value = !showDropdown.value
   if (!showDropdown.value) searchQuery.value = ''
+  if (showDropdown.value && includesGrok.value && !grokCatalog.value) {
+    // 下拉候选失败时静默保留静态列表。
+    loadGrokCatalog().catch(() => undefined)
+  }
 }
 
 const removeModel = (model: string) => {
@@ -299,16 +329,56 @@ const handleEnter = () => {
   if (!isComposing.value) addCustom()
 }
 
-const fillRelated = () => {
+/** 读取后端 Grok 目录；账号已切换或组件已卸载时返回 null。 */
+const loadGrokCatalog = async (): Promise<GrokSupportedModelsResult | null> => {
+  const version = grokCatalogVersion
+  const result = await accountsAPI.getGrokSupportedModels(props.accountId)
+  if (version !== grokCatalogVersion) return null
+  const models = (result.models ?? []).map(model => model.trim()).filter(Boolean)
+  grokCatalog.value = models
+  return { ...result, models }
+}
+
+const fillRelated = async () => {
+  if (isFillingRelated.value) return
+
+  let grokResult: GrokSupportedModelsResult | null = null
+  if (includesGrok.value) {
+    const version = grokCatalogVersion
+    isFillingRelated.value = true
+    try {
+      grokResult = await loadGrokCatalog()
+    } catch {
+      if (version === grokCatalogVersion) {
+        appStore.showWarning(t('admin.accounts.fillRelatedModelsGrokCatalogFailed'))
+      }
+    } finally {
+      if (version === grokCatalogVersion) isFillingRelated.value = false
+    }
+    if (version !== grokCatalogVersion) return
+  }
+
   const newModels = [...props.modelValue]
+  let grokAddedCount = 0
   for (const platform of normalizedPlatforms.value) {
-    for (const model of getModelsByPlatform(platform)) {
+    for (const model of modelsForPlatform(platform)) {
       if (!newModels.includes(model)) {
         newModels.push(model)
+        if (GROK_PLATFORMS.has(platform)) grokAddedCount += 1
       }
     }
   }
   emit('update:modelValue', newModels)
+
+  if (!grokResult) return
+  const count = grokAddedCount
+  if (grokResult.source === 'upstream') {
+    appStore.showSuccess(t('admin.accounts.fillRelatedModelsGrokUpstream', { count, total: grokResult.models.length }))
+  } else if (props.accountId) {
+    appStore.showInfo(t('admin.accounts.fillRelatedModelsGrokBuiltinStale', { count }))
+  } else {
+    appStore.showInfo(t('admin.accounts.fillRelatedModelsGrokBuiltin', { count }))
+  }
 }
 
 const syncUpstreamModels = async () => {
@@ -381,6 +451,8 @@ const syncUpstreamModels = async () => {
   } finally {
     if (isCurrentSync()) {
       isSyncingUpstream.value = false
+      // 同步会刷新账号的 Grok 上游快照，下次展开下拉时重新读取目录。
+      grokCatalog.value = null
       if (accountId) {
         emit('upstream-sync-finished')
       }

@@ -1268,17 +1268,6 @@ func TestGetModelPricing_Grok45OfficialFallback(t *testing.T) {
 	}
 }
 
-func TestGetModelPricing_GrokBareAliasesUseGrok46(t *testing.T) {
-	svc := newTestBillingService()
-	for _, model := range []string{"grok", "grok-latest"} {
-		pricing, err := svc.GetModelPricing(model)
-		require.NoError(t, err)
-		require.InDelta(t, 2e-6, pricing.InputPricePerToken, 1e-12)
-		require.InDelta(t, 0.5e-6, pricing.CacheReadPricePerToken, 1e-12)
-		require.InDelta(t, 6e-6, pricing.OutputPricePerToken, 1e-12)
-	}
-}
-
 func TestGetModelPricing_Grok46OfficialFallback(t *testing.T) {
 	svc := newTestBillingService()
 
@@ -1301,7 +1290,8 @@ func TestGetModelPricing_Grok46OfficialFallback(t *testing.T) {
 func TestGetModelPricing_Grok47OfficialFallback(t *testing.T) {
 	svc := newTestBillingService()
 
-	for _, model := range []string{"grok-4.7", "grok-4.7-latest"} {
+	// Bare grok follows the grok-4.7 built-in default; grok-latest is pinned to it.
+	for _, model := range []string{"grok-4.7", "grok-4.7-latest", "grok-latest", "grok"} {
 		model := model
 		t.Run(model, func(t *testing.T) {
 			pricing, err := svc.GetModelPricing(model)

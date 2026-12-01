@@ -13,7 +13,8 @@ const {
   showInfo,
   showWarning,
   syncUpstreamModels,
-  syncUpstreamModelsPreview
+  syncUpstreamModelsPreview,
+  getGrokSupportedModels
 } = vi.hoisted(() => ({
   copyToClipboard: vi.fn().mockResolvedValue(true),
   showError: vi.fn(),
@@ -21,7 +22,8 @@ const {
   showInfo: vi.fn(),
   showWarning: vi.fn(),
   syncUpstreamModels: vi.fn(),
-  syncUpstreamModelsPreview: vi.fn()
+  syncUpstreamModelsPreview: vi.fn(),
+  getGrokSupportedModels: vi.fn()
 }))
 
 vi.mock('vue-i18n', async () => {
@@ -46,7 +48,8 @@ vi.mock('@/stores/app', () => ({
 vi.mock('@/api/admin/accounts', () => ({
   accountsAPI: {
     syncUpstreamModels,
-    syncUpstreamModelsPreview
+    syncUpstreamModelsPreview,
+    getGrokSupportedModels
   }
 }))
 
@@ -108,6 +111,7 @@ describe('ModelWhitelistSelector', () => {
     showWarning.mockReset()
     syncUpstreamModels.mockReset()
     syncUpstreamModelsPreview.mockReset()
+    getGrokSupportedModels.mockReset()
   })
 
   afterEach(() => {
@@ -627,5 +631,97 @@ describe('ModelWhitelistSelector', () => {
     expect(showError).not.toHaveBeenCalled()
     expect(showSuccess).not.toHaveBeenCalled()
     expect(showWarning).not.toHaveBeenCalled()
+  })
+
+  describe('Grok fill latest supported models', () => {
+    function fillButton(wrapper: ReturnType<typeof mountSelector>) {
+      return wrapper.get('[data-testid="fill-related-models"]')
+    }
+
+    it('fills from the account upstream catalog instead of the static alias list', async () => {
+      getGrokSupportedModels.mockResolvedValue({
+        models: ['grok-4.7', 'grok-4.7-fast', 'grok-imagine-image'],
+        source: 'upstream',
+        fetched_at: '2026-12-01T08:00:00Z'
+      })
+      const wrapper = mountSelector({ platform: 'grok', accountId: 46, modelValue: ['grok-4.7'] })
+
+      await fillButton(wrapper).trigger('click')
+      await flushPromises()
+
+      expect(getGrokSupportedModels).toHaveBeenCalledWith(46)
+      const emitted = wrapper.emitted('update:modelValue')
+      expect(emitted).toEqual([[['grok-4.7', 'grok-4.7-fast', 'grok-imagine-image']]])
+      for (const legacy of ['grok-latest', 'grok-4.3', 'composer-2.5', 'grok-4.20-reasoning']) {
+        expect(emitted?.[0]?.[0]).not.toContain(legacy)
+      }
+      expect(showSuccess).toHaveBeenCalledWith('admin.accounts.fillRelatedModelsGrokUpstream')
+      expect(showWarning).not.toHaveBeenCalled()
+    })
+
+    it('reports the built-in fallback for saved accounts and new drafts', async () => {
+      getGrokSupportedModels.mockResolvedValue({ models: ['grok-4.7', 'grok-4.6'], source: 'builtin' })
+      const saved = mountSelector({ platform: 'grok', accountId: 46 })
+      await fillButton(saved).trigger('click')
+      await flushPromises()
+      expect(saved.emitted('update:modelValue')).toEqual([[['grok-4.7', 'grok-4.6']]])
+      expect(showInfo).toHaveBeenCalledWith('admin.accounts.fillRelatedModelsGrokBuiltinStale')
+
+      const draft = mountSelector({ platform: 'grok' })
+      await fillButton(draft).trigger('click')
+      await flushPromises()
+      expect(getGrokSupportedModels).toHaveBeenLastCalledWith(undefined)
+      expect(showInfo).toHaveBeenLastCalledWith('admin.accounts.fillRelatedModelsGrokBuiltin')
+    })
+
+    it('falls back to the local canonical list when the catalog request fails', async () => {
+      getGrokSupportedModels.mockRejectedValue(new Error('offline'))
+      const wrapper = mountSelector({ platform: 'grok', accountId: 46 })
+
+      await fillButton(wrapper).trigger('click')
+      await flushPromises()
+
+      const filled = wrapper.emitted('update:modelValue')?.[0]?.[0] as string[]
+      expect(filled).toContain('grok-4.7')
+      expect(filled).not.toContain('grok-latest')
+      expect(filled).not.toContain('composer-2.5')
+      expect(showWarning).toHaveBeenCalledWith('admin.accounts.fillRelatedModelsGrokCatalogFailed')
+    })
+
+    it('offers upstream-only Grok models in the dropdown after loading the catalog', async () => {
+      getGrokSupportedModels.mockResolvedValue({ models: ['grok-4.7', 'grok-5-preview'], source: 'upstream' })
+      const wrapper = mountSelector({ platform: 'grok', accountId: 46 })
+
+      await wrapper.get('.cursor-pointer').trigger('click')
+      await flushPromises()
+
+      const options = wrapper.findAll('[data-testid="model-option"]').map(option => option.text())
+      expect(options).toEqual(['grok-4.7', 'grok-5-preview'])
+    })
+
+    it('ignores a catalog that resolves after the account changed', async () => {
+      const pending = deferred<any>()
+      getGrokSupportedModels.mockReturnValueOnce(pending.promise)
+      const wrapper = mountSelector({ platform: 'grok', accountId: 1, modelValue: ['a-local'] })
+
+      await fillButton(wrapper).trigger('click')
+      expect((fillButton(wrapper).element as HTMLButtonElement).disabled).toBe(true)
+      await wrapper.setProps({ accountId: 2, modelValue: ['b-local'] })
+      expect((fillButton(wrapper).element as HTMLButtonElement).disabled).toBe(false)
+
+      pending.resolve({ models: ['a-private'], source: 'upstream' })
+      await flushPromises()
+      expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+      expect(showSuccess).not.toHaveBeenCalled()
+    })
+
+    it('keeps the static list for non-Grok platforms without calling the catalog', async () => {
+      const wrapper = mountSelector({ platform: 'openai' })
+      await fillButton(wrapper).trigger('click')
+      await flushPromises()
+      expect(getGrokSupportedModels).not.toHaveBeenCalled()
+      expect((wrapper.emitted('update:modelValue')?.[0]?.[0] as string[]).length).toBeGreaterThan(0)
+      expect(showInfo).not.toHaveBeenCalled()
+    })
   })
 })

@@ -153,8 +153,11 @@ describe('UseKeyModal', () => {
     expect(allCode).toContain('XAI_API_KEY')
     expect(allCode).toContain('[model."grok-4.5"]')
     expect(allCode).toContain('[model."grok-build-0.1"]')
-    expect(allCode).toContain('[model."grok-4.20-multi-agent-0309"]')
-    expect(allCode).toContain('[model."grok-4.3"]')
+    expect(allCode).toContain('[model."grok-4.7"]')
+    expect(allCode).toContain('[model."grok-4.6"]')
+    // grok-4.3 与 grok-4.20 系列已在上游下线，不再出现在接入示例里。
+    expect(allCode).not.toContain('grok-4.3')
+    expect(allCode).not.toContain('grok-4.20')
     expect(allCode).toContain('default = "grok-4.5"')
     expect(allCode).toContain('models_base_url = "https://example.com/v1"')
     expect(allCode).toContain('models_list_url = "https://example.com/v1/models"')
@@ -173,6 +176,7 @@ describe('UseKeyModal', () => {
     expect(allCode).toContain('grok-imagine-edit')
     expect(allCode).toMatch(/\[model\."grok-4\.5"\][\s\S]*?context_window = 500000/)
     expect(allCode).toMatch(/\[model\."grok-build-0\.1"\][\s\S]*?context_window = 256000/)
+    expect(allCode).toMatch(/\[model\."grok-4\.7"\][\s\S]*?context_window = 500000/)
     // Prefer env_key; hardcode api_key only as commented alternative
     expect(allCode).not.toMatch(/^api_key = "sk-grok-test"$/m)
 
@@ -210,7 +214,10 @@ describe('UseKeyModal', () => {
     expect(parsed.provider.grok.models['grok-4.5']).toBeDefined()
     expect(parsed.provider.grok.models['grok-4.5'].limit.context).toBe(500000)
     expect(parsed.provider.grok.models['grok-build-0.1']).toBeDefined()
-    expect(parsed.provider.grok.models['grok-4.20-multi-agent-0309']).toBeDefined()
+    expect(parsed.provider.grok.models['grok-4.7'].limit.context).toBe(500000)
+    expect(parsed.provider.grok.models['grok-4.6']).toBeDefined()
+    expect(parsed.provider.grok.models['grok-4.20-multi-agent-0309']).toBeUndefined()
+    expect(parsed.provider.grok.models['grok-4.3']).toBeUndefined()
     expect(parsed.provider.grok.models['grok-composer-2.5-fast']).toBeDefined()
     expect(parsed.provider.grok.models['gpt-5.6']).toBeUndefined()
   })
@@ -357,7 +364,9 @@ describe('UseKeyModal', () => {
     // API-key provider: Codex must not require a ChatGPT OAuth login.
     expect(configToml).toContain('requires_openai_auth = false')
     expect(configToml).toContain('supports_websockets = false')
-    expect(configToml).toContain('grok-4.20-multi-agent-0309 (text / web_search)')
+    expect(configToml).toContain('grok-4.7 | grok-4.6 | grok-4.5 | grok-build-0.1 (text / web_search)')
+    expect(configToml).not.toContain('grok-4.20')
+    expect(configToml).not.toContain('grok-4.3')
     expect(configToml).toContain('grok-imagine-image')
     expect(configToml).toContain('grok-imagine-video')
     // Hardcoded bearer is only a commented fallback when env cannot be set.
