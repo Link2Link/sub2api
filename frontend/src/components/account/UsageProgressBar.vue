@@ -25,10 +25,18 @@
         <span
           v-if="estimatedTotalCost != null"
           data-test="estimated-total-cost"
-          class="rounded bg-gray-100 px-1.5 py-0.5 dark:bg-gray-800"
-          :title="t('admin.accounts.usageWindow.estimatedTotalCostTooltip')"
+          :data-low-confidence="estimatedTotalCostLowConfidence ? 'true' : undefined"
+          :class="[
+            'rounded bg-gray-100 px-1.5 py-0.5 dark:bg-gray-800',
+            estimatedTotalCostLowConfidence ? 'italic opacity-70' : ''
+          ]"
+          :title="t(estimatedTotalCostLowConfidence
+            ? 'admin.accounts.usageWindow.estimatedTotalCostRoughTooltip'
+            : 'admin.accounts.usageWindow.estimatedTotalCostTooltip')"
         >
-          {{ t('admin.accounts.usageWindow.estimatedTotalCost', { cost: estimatedTotalCost.toFixed(2) }) }}
+          {{ t(estimatedTotalCostLowConfidence
+            ? 'admin.accounts.usageWindow.estimatedTotalCostRough'
+            : 'admin.accounts.usageWindow.estimatedTotalCost', { cost: estimatedTotalCost.toFixed(2) }) }}
         </span>
       </div>
     </div>
@@ -77,6 +85,8 @@ const props = withDefaults(
     color: 'indigo' | 'emerald' | 'purple' | 'amber'
     windowStats?: WindowStats | null
     estimatedTotalCost?: number | null
+    /** 估算基于很低的使用率（误差被放大），以弱化样式和提示标注仅供参考 */
+    estimatedTotalCostLowConfidence?: boolean
     showNowWhenIdle?: boolean
     remainingCapacity?: boolean
     /** fixed: 最小宽度居中徽章；auto: 限宽截断左对齐（监控页组合标签） */

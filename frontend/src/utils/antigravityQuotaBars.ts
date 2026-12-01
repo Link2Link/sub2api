@@ -1,4 +1,4 @@
-import type { AntigravityQuotaGroup } from '@/types'
+import type { AntigravityQuotaGroup, WindowStats } from '@/types'
 
 export interface QuotaBar {
   key: string
@@ -9,12 +9,19 @@ export interface QuotaBar {
   color: 'indigo' | 'emerald' | 'purple' | 'amber'
 }
 
+export interface AntigravityWindowBar extends QuotaBar {
+  /** Unrounded utilization; `utilization` is rounded for display. */
+  rawUtilization: number
+  /** Local usage since the window started. Only account usage carries it; monitor snapshots never do. */
+  windowStats: WindowStats | null
+}
+
 // Account usage and monitor snapshots both carry the upstream quota groups.
 export function antigravityWindowBars(
   groups: AntigravityQuotaGroup[] | null | undefined,
   t: (key: string) => string,
-): QuotaBar[] {
-  const bars: QuotaBar[] = []
+): AntigravityWindowBar[] {
+  const bars: AntigravityWindowBar[] = []
   for (const group of groups ?? []) {
     const family = group.key === 'gemini' ? 'Gemini' : group.key.startsWith('gemini-argon') ? 'Argon' : 'Other'
     for (const window of group.windows ?? []) {
@@ -24,7 +31,9 @@ export function antigravityWindowBars(
         label: t(`admin.accounts.usageWindow.antigravity${family}${weekly ? 'Weekly' : '5h'}`),
         title: group.name,
         utilization: Math.round(window.utilization ?? 0),
+        rawUtilization: window.utilization ?? 0,
         resetsAt: window.resets_at ?? null,
+        windowStats: window.window_stats ?? null,
         color: family === 'Gemini' ? (weekly ? 'indigo' : 'emerald') : family === 'Argon' ? 'indigo' : weekly ? 'purple' : 'amber',
       })
     }

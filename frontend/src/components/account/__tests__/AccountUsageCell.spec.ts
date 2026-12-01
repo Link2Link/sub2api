@@ -694,6 +694,55 @@ describe('AccountUsageCell', () => {
     expect(wrapper.text()).not.toContain('gemini3Flash')
   })
 
+  it('Antigravity estimates each quota window total cost from its own window cost and unrounded utilization', async () => {
+    getUsage.mockResolvedValue({
+      antigravity_quota_groups: [
+        {
+          key: 'gemini',
+          name: 'Gemini Models',
+          windows: [
+            // Shown as 4%, estimated from 4.4%; below 5% the estimate is marked rough.
+            { window: '5h', utilization: 4.4, resets_at: '2026-11-04T20:52:48Z', window_stats: { requests: 3, tokens: 300, cost: 0.66 } },
+            { window: 'weekly', utilization: 1, resets_at: '2026-11-11T15:52:48Z', window_stats: { requests: 3, tokens: 300, cost: 0.66 } }
+          ]
+        },
+        {
+          key: '3p',
+          name: 'Claude and GPT models',
+          windows: [
+            { window: '5h', utilization: 0, resets_at: null },
+            { window: 'weekly', utilization: 25, resets_at: '2026-11-11T15:52:48Z', window_stats: { requests: 4, tokens: 400, cost: 2 } }
+          ]
+        }
+      ]
+    })
+
+    const wrapper = mount(AccountUsageCell, {
+      props: {
+        account: makeAccount({ id: 1007, platform: 'antigravity', type: 'oauth', extra: {} })
+      },
+      global: {
+        stubs: {
+          UsageProgressBar: {
+            props: ['label', 'utilization', 'windowStats', 'estimatedTotalCost', 'estimatedTotalCostLowConfidence'],
+            template:
+              '<div class="usage-bar">{{ label }}|{{ utilization }}|{{ windowStats?.cost ?? "none" }}|{{ estimatedTotalCost?.toFixed(2) ?? "none" }}|{{ estimatedTotalCostLowConfidence ? "rough" : "-" }}</div>'
+          },
+          AccountQuotaInfo: true
+        }
+      }
+    })
+
+    await flushPromises()
+
+    expect(wrapper.findAll('.usage-bar').map((bar) => bar.text())).toEqual([
+      'admin.accounts.usageWindow.antigravityGemini5h|4|0.66|15.00|rough',
+      'admin.accounts.usageWindow.antigravityGeminiWeekly|1|0.66|66.00|rough',
+      'admin.accounts.usageWindow.antigravityOther5h|0|none|none|-',
+      'admin.accounts.usageWindow.antigravityOtherWeekly|25|2|8.00|-'
+    ])
+  })
+
   it('Antigravity query button refreshes past the server cache', async () => {
     const first = {
       antigravity_quota_groups: [

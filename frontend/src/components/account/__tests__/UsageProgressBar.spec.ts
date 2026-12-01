@@ -35,6 +35,28 @@ describe('UsageProgressBar', () => {
     wrapper.unmount()
   })
 
+  it.each([
+    [false, 'admin.accounts.usageWindow.estimatedTotalCost', 'admin.accounts.usageWindow.estimatedTotalCostTooltip'],
+    [true, 'admin.accounts.usageWindow.estimatedTotalCostRough', 'admin.accounts.usageWindow.estimatedTotalCostRoughTooltip']
+  ])('marks a low-confidence estimated total cost as rough (%s)', (lowConfidence, text, title) => {
+    const wrapper = mount(UsageProgressBar, {
+      props: {
+        label: 'G·5h',
+        utilization: 1,
+        color: 'emerald',
+        windowStats: { requests: 3, tokens: 300, cost: 0.66 },
+        estimatedTotalCost: 66,
+        estimatedTotalCostLowConfidence: lowConfidence
+      }
+    })
+    const estimate = wrapper.get('[data-test="estimated-total-cost"]')
+    expect(estimate.text()).toBe(text)
+    expect(estimate.attributes('title')).toBe(title)
+    expect(estimate.attributes('data-low-confidence')).toBe(lowConfidence ? 'true' : undefined)
+    expect(estimate.classes().includes('italic')).toBe(lowConfidence)
+    wrapper.unmount()
+  })
+
   beforeEach(() => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-03-17T00:00:00Z'))

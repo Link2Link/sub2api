@@ -1455,6 +1455,7 @@ export interface AntigravityQuotaWindow {
   window: string // '5h' or 'weekly'
   utilization: number // 0-100
   resets_at: string | null
+  window_stats?: WindowStats | null // 本组模型自窗口开始以来的本地用量（窗口起点未知时缺省）
 }
 
 export interface AntigravityQuotaGroup {

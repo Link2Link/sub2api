@@ -263,13 +263,40 @@ func (f *ChannelMonitorQuotaFetcher) fetchUsage(ctx context.Context, account *Ac
 		Success:                true,
 		PlanLevel:              usage.SubscriptionTier,
 		Tiers:                  usageQuotaTiers(usage),
-		AntigravityQuotaGroups: usage.AntigravityQuotaGroups,
+		AntigravityQuotaGroups: antigravityQuotaGroupsForMonitor(usage.AntigravityQuotaGroups),
 		FetchedAt:              now,
 	}
 	if snapshot.PlanLevel == "" {
 		snapshot.PlanLevel = usage.SubscriptionTierRaw
 	}
 	return snapshot
+}
+
+// antigravityQuotaGroupsForMonitor copies the shared quota windows for a monitor snapshot without
+// their local usage stats: snapshots are persisted and rendered to end users, while the stats carry
+// account and user cost that only admins may see. Copying also leaves the cached usage info intact.
+func antigravityQuotaGroupsForMonitor(groups []*AntigravityQuotaGroup) []*domain.AntigravityQuotaGroup {
+	if len(groups) == 0 {
+		return nil
+	}
+	out := make([]*domain.AntigravityQuotaGroup, 0, len(groups))
+	for _, group := range groups {
+		if group == nil {
+			continue
+		}
+		copied := *group
+		copied.Windows = make([]*domain.AntigravityQuotaWindow, 0, len(group.Windows))
+		for _, window := range group.Windows {
+			if window == nil {
+				continue
+			}
+			w := *window
+			w.WindowStats = nil
+			copied.Windows = append(copied.Windows, &w)
+		}
+		out = append(out, &copied)
+	}
+	return out
 }
 
 // usageQuotaTiers 把 UsageInfo 的各平台窗口归一为 tier 列表（无数据的窗口跳过）。

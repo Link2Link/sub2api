@@ -329,6 +329,9 @@
           :title="bar.title"
           :utilization="bar.utilization"
           :resets-at="bar.resetsAt"
+          :window-stats="bar.windowStats"
+          :estimated-total-cost="bar.estimatedTotalCost"
+          :estimated-total-cost-low-confidence="bar.estimateLowConfidence"
           :color="bar.color"
         />
 
@@ -780,7 +783,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
-import type { Account, AccountUsageInfo, GeminiCredentials, WindowStats } from '@/types'
+import type { Account, AccountUsageInfo, GeminiCredentials, UsageProgress, WindowStats } from '@/types'
 import { buildAccountUsageRefreshKey } from '@/utils/accountUsageRefresh'
 import { antigravityWindowBars } from '@/utils/antigravityQuotaBars'
 import { enqueueUsageRequest } from '@/utils/usageLoadQueue'
@@ -934,7 +937,9 @@ const hasOpenAIQuotaObservation = computed(() => {
   return windows.some(window => window && !window.utilization_unknown)
 })
 
-function estimateWindowTotalCost(window?: AccountUsageInfo['seven_day']) {
+function estimateWindowTotalCost(
+  window?: Pick<UsageProgress, 'utilization' | 'utilization_unknown' | 'window_stats'> | null
+) {
   const utilization = window?.utilization
   const currentCost = window?.window_stats?.cost
   if (
@@ -973,8 +978,27 @@ interface AntigravityUsageResult {
   resetTime: string | null
 }
 
-// The real group windows take precedence over the per-model fallback.
-const antigravityQuotaGroupBars = computed(() => antigravityWindowBars(usageInfo.value?.antigravity_quota_groups, t))
+// Below this utilization the estimated total cost (cost × 100 / utilization) magnifies small
+// errors in the reported utilization, so it is shown as a rough figure.
+const ANTIGRAVITY_ESTIMATE_RELIABLE_UTILIZATION = 5
+
+// The real group windows take precedence over the per-model fallback. Account usage carries each
+// window's local stats (monitor snapshots do not), the basis of its estimated total cost.
+const antigravityQuotaGroupBars = computed(() =>
+  antigravityWindowBars(usageInfo.value?.antigravity_quota_groups, t).map((bar) => {
+    // Estimate from the unrounded utilization; the bar shows it rounded.
+    const estimatedTotalCost = estimateWindowTotalCost({
+      utilization: bar.rawUtilization,
+      window_stats: bar.windowStats
+    })
+    return {
+      ...bar,
+      estimatedTotalCost,
+      estimateLowConfidence:
+        estimatedTotalCost != null && bar.rawUtilization < ANTIGRAVITY_ESTIMATE_RELIABLE_UTILIZATION
+    }
+  })
+)
 
 // ===== Antigravity quota from API (usageInfo.antigravity_quota) =====
 

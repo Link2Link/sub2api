@@ -1786,7 +1786,9 @@ export default {
         quotaObservedAt: 'Quota observed: ',
         quotaObservationUnknown: 'Unknown (cached)',
         estimatedTotalCost: 'Est. total ${cost}',
-        estimatedTotalCostTooltip: 'Estimated total cost at 100% utilization, based on current window cost and utilization'
+        estimatedTotalCostTooltip: 'Estimated total cost at 100% utilization, based on current window cost and utilization',
+        estimatedTotalCostRough: 'Est. total ≈${cost}',
+        estimatedTotalCostRoughTooltip: 'Utilization is still low, so small errors in it are magnified; treat this estimate as rough'
       },
       openaiReferral: {
         available: 'Invites left',

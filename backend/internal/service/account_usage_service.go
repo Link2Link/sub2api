@@ -151,20 +151,8 @@ func NewUsageCache() *UsageCache {
 	return &UsageCache{}
 }
 
-// WindowStats 窗口期统计
-//
-// cost: 账号口径费用（total_cost * account_rate_multiplier）
-// standard_cost: 标准费用（total_cost，不含倍率）
-// user_cost: 用户/API Key 口径费用（actual_cost，受分组倍率影响）
-type WindowStats struct {
-	Requests     int64   `json:"requests"`
-	Tokens       int64   `json:"tokens"`
-	Cost         float64 `json:"cost"`
-	StandardCost float64 `json:"standard_cost"`
-	UserCost     float64 `json:"user_cost"`
-	// UpstreamErrors 仅今日统计填充；运维监控关闭时为 nil。
-	UpstreamErrors *int64 `json:"upstream_errors,omitempty"`
-}
+// WindowStats 窗口期统计（定义在 domain，Antigravity 配额窗口也引用它）。
+type WindowStats = domain.WindowStats
 
 // UsageProgress 使用量进度
 type UsageProgress struct {
@@ -1206,6 +1194,10 @@ func (s *AccountUsageService) getAntigravityUsage(ctx context.Context, account *
 		}
 
 		enrichUsageWithAccountError(fetchResult.UsageInfo, account)
+		// Local cost per quota window, the basis of the window's estimated total cost.
+		if fetchResult.UsageInfo != nil {
+			s.addAntigravityQuotaWindowStats(fetchCtx, account.ID, fetchResult.UsageInfo.AntigravityQuotaGroups, time.Now())
+		}
 		s.cache.antigravityCache.Store(account.ID, &antigravityUsageCache{
 			usageInfo: fetchResult.UsageInfo,
 			timestamp: time.Now(),

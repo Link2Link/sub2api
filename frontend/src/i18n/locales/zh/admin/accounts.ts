@@ -563,7 +563,9 @@ export default {
         quotaObservedAt: '额度采样时间：',
         quotaObservationUnknown: '未知（历史缓存）',
         estimatedTotalCost: '预计总费用 ${cost}',
-        estimatedTotalCostTooltip: '根据当前窗口费用和使用率估算达到 100% 使用率时的总费用'
+        estimatedTotalCostTooltip: '根据当前窗口费用和使用率估算达到 100% 使用率时的总费用',
+        estimatedTotalCostRough: '预计总费用 ≈${cost}',
+        estimatedTotalCostRoughTooltip: '当前使用率较低，使用率的微小误差会被放大，估算仅供参考'
       },
       openaiReferral: {
         available: '可邀请',

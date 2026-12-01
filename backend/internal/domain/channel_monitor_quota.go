@@ -50,6 +50,11 @@ type AntigravityQuotaWindow struct {
 	Window      string     `json:"window"`
 	Utilization float64    `json:"utilization"` // used percentage, 0-100
 	ResetsAt    *time.Time `json:"resets_at"`
+	// WindowStats is the local usage of the group's models since the window started; nil when
+	// the window start is unknown (idle window without a reset time) or the query failed.
+	// Admin account usage only: channel monitor snapshots strip it before persisting, because
+	// they are rendered to end users and must not expose account or user cost.
+	WindowStats *WindowStats `json:"window_stats,omitempty"`
 }
 
 // MonitorQuotaSnapshot 一次配额查询的完整快照。

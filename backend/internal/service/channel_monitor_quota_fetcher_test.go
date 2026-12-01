@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -160,6 +161,41 @@ func TestQuotaFetcher_AntigravityIncludesSharedDisplayWindows(t *testing.T) {
 	require.Len(t, snapshot.AntigravityQuotaGroups, 2)
 	require.Len(t, snapshot.Tiers, 2)
 	require.Equal(t, MonitorStatusDegraded, deriveQuotaCheckResult(snapshot, "quota", time.Now()).Status)
+}
+
+// 监控快照会持久化并在用户端渲染，账号侧附加的窗口本地费用统计不得进入快照。
+func TestQuotaFetcher_AntigravitySnapshotStripsWindowStats(t *testing.T) {
+	fetcher, usage, _, _, accounts := newQuotaFetcherTestSetup(t)
+	accounts.accounts[20] = &Account{ID: 20, Platform: domain.PlatformAntigravity}
+	groups := buildAntigravityQuotaGroups(quotaSummaryFixture())
+	require.NotEmpty(t, groups)
+	require.NotEmpty(t, groups[0].Windows)
+	for _, group := range groups {
+		for _, window := range group.Windows {
+			window.WindowStats = &WindowStats{Requests: 3, Cost: 1.5, UserCost: 2.25}
+		}
+	}
+	usage.usage = &UsageInfo{AntigravityQuotaGroups: groups}
+
+	snapshot := fetcher.Fetch(context.Background(), 20)
+	require.True(t, snapshot.Success)
+	require.Len(t, snapshot.AntigravityQuotaGroups, len(groups))
+	for i, group := range snapshot.AntigravityQuotaGroups {
+		require.Equal(t, groups[i].Key, group.Key)
+		require.Len(t, group.Windows, len(groups[i].Windows))
+		for j, window := range group.Windows {
+			require.Nil(t, window.WindowStats)
+			require.Equal(t, groups[i].Windows[j].Utilization, window.Utilization)
+			require.Equal(t, groups[i].Windows[j].ResetsAt, window.ResetsAt)
+		}
+	}
+	encoded, err := json.Marshal(snapshot)
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "window_stats")
+
+	// 账号用量（管理端）中的原始统计不受影响
+	require.NotNil(t, groups[0].Windows[0].WindowStats)
+	require.Nil(t, antigravityQuotaGroupsForMonitor(nil))
 }
 
 func TestQuotaFetcher_CodingPlanAccountUsesCNQuota(t *testing.T) {
