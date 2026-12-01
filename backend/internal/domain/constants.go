@@ -88,6 +88,7 @@ const (
 const (
 	AdjustmentTypeAdminBalance     = "admin_balance"     // 管理员调整余额
 	AdjustmentTypeAdminConcurrency = "admin_concurrency" // 管理员调整并发数
+	AdjustmentTypeUsageRefund      = "usage_refund"      // 管理员返还余额计费的用量消耗
 )
 
 // Group subscription type constants

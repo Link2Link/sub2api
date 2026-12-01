@@ -53,6 +53,12 @@ vi.mock('@/stores/app', () => ({
   })
 }))
 
+const authState = vi.hoisted(() => ({ isSimpleMode: false }))
+
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => authState
+}))
+
 vi.mock('vue-i18n', async () => {
   const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
   return {
@@ -181,6 +187,7 @@ describe('admin UsersView', () => {
   beforeEach(() => {
     vi.useRealTimers()
     localStorage.clear()
+    authState.isSimpleMode = false
 
     listUsers.mockReset()
     toggleStatus.mockReset()
@@ -283,6 +290,72 @@ describe('admin UsersView', () => {
 
     expect(deleteUser.mock.calls).toEqual([[42]])
     expect(wrapper.get('[data-test="selected-keys"]').text()).toBe('43')
+    wrapper.unmount()
+  })
+
+  const openMoreMenu = async (wrapper: ReturnType<typeof mountBulkDeleteView>, id: number) => {
+    const more = wrapper
+      .get(`[data-test="actions-${id}"]`)
+      .findAll('button')
+      .find((candidate) => candidate.text().includes('common.more'))
+    if (!more) throw new Error(`more button not found for user ${id}`)
+    await more.trigger('click')
+    await flushPromises()
+  }
+
+  it('opens the usage refund modal from the more menu', async () => {
+    const wrapper = mount(UsersView, {
+      global: {
+        stubs: {
+          AppLayout: { template: '<div><slot /></div>' },
+          TablePageLayout: {
+            template: '<div><slot name="filters" /><slot name="table" /><slot name="pagination" /></div>'
+          },
+          DataTable: DataTableStub,
+          Pagination: PaginationStub,
+          ConfirmDialog: true,
+          EmptyState: true,
+          GroupBadge: true,
+          Select: true,
+          UserAttributesConfigModal: true,
+          UserConcurrencyCell: true,
+          UserCreateModal: true,
+          UserEditModal: true,
+          BulkEditUserModal: true,
+          UserPlatformQuotaModal: true,
+          UserApiKeysModal: true,
+          UserAllowedGroupsModal: true,
+          UserBalanceModal: true,
+          UserBalanceHistoryModal: true,
+          UserUsageRefundModal: {
+            props: ['show', 'user'],
+            template: '<div v-if="show" data-test="usage-refund-modal-stub">{{ user && user.id }}</div>'
+          },
+          GroupReplaceModal: true,
+          Icon: true,
+          Teleport: true
+        }
+      }
+    })
+    await flushPromises()
+
+    await openMoreMenu(wrapper, 42)
+    const entry = wrapper.get('[data-test="user-menu-usage-refund"]')
+    expect(entry.text()).toBe('admin.users.usageRefund.menuItem')
+    await entry.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="usage-refund-modal-stub"]').text()).toBe('42')
+    wrapper.unmount()
+  })
+
+  it('hides usage refund in simple mode, where balance is never charged', async () => {
+    authState.isSimpleMode = true
+    const wrapper = mountBulkDeleteView()
+    await flushPromises()
+
+    await openMoreMenu(wrapper, 42)
+    expect(wrapper.find('[data-test="user-menu-usage-refund"]').exists()).toBe(false)
     wrapper.unmount()
   })
 

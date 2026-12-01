@@ -206,6 +206,10 @@ export default {
       "label": "增减任意用户余额",
       "category": "财务"
     },
+    "users_dusage_drefund": {
+      "label": "预览并返还用户近期余额消耗（读取其用量构成并增加余额）",
+      "category": "财务"
+    },
     "users_dquotas_dread": {
       "label": "读取全站用户平台额度",
       "category": "用户"

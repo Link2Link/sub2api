@@ -430,6 +430,92 @@ export async function resetPlatformQuotaWindow(
   return data
 }
 
+/**
+ * Usage refund (用量返还): credit back balance-billed consumption within a
+ * natural-day window (site timezone). Each usage record can be refunded once.
+ */
+export type UsageRefundPeriodDays = 1 | 3 | 7
+
+export interface UsageRefundBreakdownItem {
+  /** 0 = 无分组（历史 Key） */
+  group_id: number
+  group_name: string
+  /** 请求模型（requested_model，为空回退 model） */
+  model: string
+  refundable_count: number
+  refundable_amount: number
+  refunded_count: number
+  refunded_amount: number
+}
+
+export interface UsageRefundRecord {
+  id: number
+  user_id: number
+  period_days: number
+  range_start: string
+  range_end: string
+  group_ids: number[]
+  models: string[]
+  ratio_percent: number
+  request_count: number
+  /** 被返还的消耗合计（按比例前） */
+  consumed_amount: number
+  /** 实际退回余额的金额 */
+  refund_amount: number
+  operator_user_id: number | null
+  notes: string
+  created_at: string
+}
+
+export interface UsageRefundPreview {
+  user_id: number
+  period_days: number
+  period_options: number[]
+  timezone: string
+  range_start: string
+  /** 执行时必须原样回传，保证执行范围与预览一致 */
+  range_end: string
+  items: UsageRefundBreakdownItem[]
+  truncated: boolean
+  recent_refunds: UsageRefundRecord[]
+}
+
+export interface UsageRefundRequest {
+  period_days: UsageRefundPeriodDays
+  range_end: string
+  group_ids: number[]
+  models: string[]
+  ratio_percent: number
+  notes: string
+}
+
+export async function previewUsageRefund(
+  id: number,
+  periodDays: UsageRefundPeriodDays
+): Promise<UsageRefundPreview> {
+  const { data } = await apiClient.get<UsageRefundPreview>(
+    `/admin/users/${id}/usage-refund/preview`,
+    { params: { period_days: periodDays } }
+  )
+  return data
+}
+
+/**
+ * @param idempotencyKey - 每份预览一个 key：网络重试会重放首次结果而不是报「无可返还」
+ */
+export async function applyUsageRefund(
+  id: number,
+  request: UsageRefundRequest,
+  idempotencyKey: string
+): Promise<UsageRefundRecord> {
+  const { data } = await apiClient.post<UsageRefundRecord>(
+    `/admin/users/${id}/usage-refund`,
+    request,
+    { headers: { 'Idempotency-Key': idempotencyKey } }
+  )
+  return data
+}
+
 export const usersAPI = {
   list,
   getById,
@@ -450,6 +536,8 @@ export const usersAPI = {
   getPlatformQuotas,
   updatePlatformQuotas,
   resetPlatformQuotaWindow,
+  previewUsageRefund,
+  applyUsageRefund,
 }
 
 export default usersAPI

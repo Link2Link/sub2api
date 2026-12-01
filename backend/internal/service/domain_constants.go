@@ -185,6 +185,7 @@ const (
 const (
 	AdjustmentTypeAdminBalance     = domain.AdjustmentTypeAdminBalance     // 管理员调整余额
 	AdjustmentTypeAdminConcurrency = domain.AdjustmentTypeAdminConcurrency // 管理员调整并发数
+	AdjustmentTypeUsageRefund      = domain.AdjustmentTypeUsageRefund      // 管理员返还余额计费的用量消耗
 )
 
 // Group subscription type constants

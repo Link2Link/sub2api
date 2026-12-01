@@ -206,6 +206,10 @@ export default {
       "label": "Add or subtract any user balance",
       "category": "Finance"
     },
+    "users_dusage_drefund": {
+      "label": "Preview and refund a user's recent balance usage (reads usage breakdown, credits balance)",
+      "category": "Finance"
+    },
     "users_dquotas_dread": {
       "label": "Read all user platform quotas",
       "category": "Users"
