@@ -825,9 +825,26 @@ func nonBlankGeminiParts(parts []any) []any {
 
 // wrapV1InternalRequest 包装请求为 v1internal 格式
 func (s *AntigravityGatewayService) wrapV1InternalRequest(projectID, model string, originalBody []byte) ([]byte, error) {
-	var request any
+	var request map[string]any
 	if err := json.Unmarshal(originalBody, &request); err != nil {
 		return nil, fmt.Errorf("解析请求体失败: %w", err)
+	}
+	if strings.HasPrefix(strings.ToLower(model), "gemini-") && geminiModelNameCarriesThinkingTier(model) {
+		for _, key := range []string{"generationConfig", "generation_config"} {
+			cfg, _ := request[key].(map[string]any)
+			for _, tk := range []string{"thinkingConfig", "thinking_config"} {
+				tc, ok := cfg[tk].(map[string]any)
+				if !ok {
+					continue
+				}
+				for _, effort := range []string{"thinkingBudget", "thinking_budget", "thinkingLevel", "thinking_level"} {
+					delete(tc, effort)
+				}
+				if len(tc) == 0 {
+					delete(cfg, tk)
+				}
+			}
+		}
 	}
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {

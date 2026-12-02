@@ -638,6 +638,7 @@ func buildParts(content json.RawMessage, toolIDToName map[string]string, allowDu
 
 	var toolMediaParts []GeminiPart
 	var toolResults []GeminiPart
+	firstCall := true
 	for _, block := range blocks {
 		switch block.Type {
 		case "text":
@@ -653,7 +654,7 @@ func buildParts(content json.RawMessage, toolIDToName map[string]string, allowDu
 			// signature 处理：
 			// - Claude 模型（allowDummyThought=false）：必须是上游返回的真实 signature（dummy 视为缺失）
 			// - Gemini 模型（allowDummyThought=true）：优先透传真实 signature，缺失时使用 dummy signature
-			if block.Signature != "" && (allowDummyThought || block.Signature != DummyThoughtSignature) {
+			if block.Signature != "" && block.Signature != DummyThoughtSignature {
 				part.ThoughtSignature = block.Signature
 			} else if !allowDummyThought {
 				// Claude 模型需要有效 signature；在缺失时降级为普通文本，并在上层禁用 thinking mode。
@@ -694,11 +695,12 @@ func buildParts(content json.RawMessage, toolIDToName map[string]string, allowDu
 			// tool_use 的 signature 处理：
 			// - Claude 模型（allowDummyThought=false）：必须是上游返回的真实 signature（dummy 视为缺失）
 			// - Gemini 模型（allowDummyThought=true）：优先透传真实 signature，缺失时使用 dummy signature
-			if block.Signature != "" && (allowDummyThought || block.Signature != DummyThoughtSignature) {
+			if block.Signature != "" && block.Signature != DummyThoughtSignature {
 				part.ThoughtSignature = block.Signature
-			} else if allowDummyThought {
+			} else if allowDummyThought && firstCall {
 				part.ThoughtSignature = DummyThoughtSignature
 			}
+			firstCall = false
 			parts = append(parts, part)
 
 		case "tool_result":
@@ -869,6 +871,18 @@ func carbonThinkingConfig(req *ClaudeRequest, bareModel bool) *GeminiThinkingCon
 	return cfg
 }
 
+func geminiThinkingTier(model string) (base, tier string, tiered bool) {
+	name := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(model)), "models/")
+	if strings.HasPrefix(name, "gemini-") {
+		for _, tier := range []string{"extra-low", "low", "medium", "high", "xhigh", "tiered", "max"} {
+			if base, ok := strings.CutSuffix(name, "-"+tier); ok {
+				return base, tier, true
+			}
+		}
+	}
+	return name, "", false
+}
+
 func buildGenerationConfig(req *ClaudeRequest) *GeminiGenerationConfig {
 	maxLimit := maxOutputTokensLimit(req.Model)
 	config := &GeminiGenerationConfig{
@@ -894,7 +908,11 @@ func buildGenerationConfig(req *ClaudeRequest) *GeminiGenerationConfig {
 	}
 
 	// Thinking 配置
-	if !isCarbon && req.Thinking != nil && (req.Thinking.Type == "enabled" || req.Thinking.Type == "adaptive") {
+	_, _, tiered := geminiThinkingTier(req.Model)
+	if tiered && !isCarbon && req.Thinking != nil && (req.Thinking.Type == "enabled" || req.Thinking.Type == "adaptive") {
+		config.ThinkingConfig = &GeminiThinkingConfig{IncludeThoughts: true}
+	}
+	if !tiered && !isCarbon && req.Thinking != nil && (req.Thinking.Type == "enabled" || req.Thinking.Type == "adaptive") {
 		config.ThinkingConfig = &GeminiThinkingConfig{
 			IncludeThoughts: true,
 		}

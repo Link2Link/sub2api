@@ -2,10 +2,12 @@ package service
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -220,7 +222,7 @@ func (s *AntigravityGatewayService) forwardAntigravityCompat(
 		return nil, err
 	}
 
-	result, err := s.antigravityRetryLoop(antigravityRetryLoopParams{
+	params := antigravityRetryLoopParams{
 		ctx:             ctx,
 		prefix:          call.prefix,
 		account:         account,
@@ -237,12 +239,36 @@ func (s *AntigravityGatewayService) forwardAntigravityCompat(
 		isStickySession: false,
 		groupID:         0,
 		sessionHash:     "",
-	})
+	}
+	result, err := s.antigravityRetryLoop(params)
 	if err != nil {
 		return nil, s.handleAntigravityCompatTransportError(c, err)
 	}
 
-	return s.consumeAntigravityCompatResponse(ctx, c, account, call, result.resp)
+	resp := result.resp
+	if resp.StatusCode == http.StatusBadRequest && strings.HasPrefix(call.billingModel, "gemini-") && s.settingService != nil && s.settingService.IsSignatureRectifierEnabled(ctx) {
+		detail := s.readUpstreamErrorBody(resp)
+		_ = resp.Body.Close()
+		resp.Body = io.NopCloser(bytes.NewReader(detail))
+		inner, _ := s.unwrapV1InternalResponse(detail)
+		if isSignatureRelatedError(inner) {
+			req := gjson.GetBytes(params.body, "request")
+			if repaired, changed := repairAntigravityHistorySignatures([]byte(req.Raw)); changed {
+				retryBody, patchErr := sjson.SetRawBytes(params.body, "request", repaired)
+				if patchErr != nil {
+					return nil, patchErr
+				}
+				params.body = retryBody
+				appendOpsUpstreamError(c, OpsUpstreamErrorEvent{Platform: account.Platform, AccountID: account.ID, UpstreamStatusCode: 400, UpstreamRequestID: resp.Header.Get("x-request-id"), Kind: "signature_error", Message: "Antigravity rejected a history signature"})
+				retry, retryErr := s.antigravityRetryLoop(params)
+				if retryErr != nil {
+					return nil, s.handleAntigravityCompatTransportError(c, retryErr)
+				}
+				resp = retry.resp
+			}
+		}
+	}
+	return s.consumeAntigravityCompatResponse(ctx, c, account, call, resp)
 }
 
 func (s *AntigravityGatewayService) prepareAntigravityCompatCall(
@@ -660,6 +686,15 @@ func (s *AntigravityGatewayService) mapAntigravityCompatCollectionError(c *gin.C
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
+	}
+	var gen *antigravityGenerationError
+	if errors.As(err, &gen) {
+		kind := "upstream_error"
+		switch gen.reason {
+		case "MALFORMED_FUNCTION_CALL", "MALFORMED_RESPONSE", "UNEXPECTED_TOOL_CALL":
+			kind = strings.ToLower(gen.reason)
+		}
+		return s.writeAntigravityCompatError(c, http.StatusBadGateway, kind, gen.reason)
 	}
 	if errors.Is(err, antigravity.ErrMalformedFunctionCall) {
 		return s.writeAntigravityCompatError(c, http.StatusBadGateway, "malformed_function_call", err.Error())

@@ -1198,6 +1198,7 @@ type GatewayConfig struct {
 
 	// Let the upstream decide whether to stream thought summaries on Antigravity Gemini compatibility requests.
 	AntigravityGeminiOmitIncludeThoughts bool `mapstructure:"antigravity_gemini_omit_include_thoughts"`
+	AntigravityFirstContentTimeout       int  `mapstructure:"antigravity_first_content_timeout"`
 	// Antigravity 429 fallback 限流时间（分钟），解析重置时间失败时使用
 	AntigravityFallbackCooldownMinutes int `mapstructure:"antigravity_fallback_cooldown_minutes"`
 
@@ -2628,6 +2629,7 @@ func setDefaults() {
 	viper.SetDefault("gateway.image_concurrency.wait_timeout_seconds", 30)
 	viper.SetDefault("gateway.image_concurrency.max_waiting_requests", 100)
 	viper.SetDefault("gateway.antigravity_gemini_omit_include_thoughts", false)
+	viper.SetDefault("gateway.antigravity_first_content_timeout", 600)
 	viper.SetDefault("gateway.antigravity_fallback_cooldown_minutes", 1)
 	viper.SetDefault("gateway.antigravity_extra_retries", 10)
 	viper.SetDefault("gateway.max_body_size", int64(256*1024*1024))
@@ -3556,6 +3558,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Gateway.ConcurrencySlotTTLMinutes <= 0 {
 		return fmt.Errorf("gateway.concurrency_slot_ttl_minutes must be positive")
+	}
+	if c.Gateway.AntigravityFirstContentTimeout < 0 || c.Gateway.AntigravityFirstContentTimeout > 1800 {
+		return fmt.Errorf("gateway.antigravity_first_content_timeout must be between 0 and 1800 seconds")
 	}
 	if c.Gateway.StreamDataIntervalTimeout < 0 {
 		return fmt.Errorf("gateway.stream_data_interval_timeout must be non-negative")

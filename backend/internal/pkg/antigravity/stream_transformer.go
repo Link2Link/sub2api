@@ -27,6 +27,8 @@ type StreamingProcessor struct {
 	blockIndex        int
 	messageStartSent  bool
 	messageStopSent   bool
+	deferFinish       bool
+	finishReason      string
 	usedTool          bool
 	pendingSignature  string
 	trailingSignature string
@@ -50,6 +52,10 @@ func NewStreamingProcessor(originalModel string) *StreamingProcessor {
 		originalModel: originalModel,
 	}
 }
+
+// DeferFinish keeps the downstream terminal event pending until clean EOF. The
+// gateway validates that EOF and may receive final usage after the finish frame.
+func (p *StreamingProcessor) DeferFinish() { p.deferFinish = true }
 
 // SetUsageMapHook sets an optional hook that modifies usage maps before they are emitted.
 func (p *StreamingProcessor) SetUsageMapHook(fn UsageMapHook) {
@@ -151,7 +157,11 @@ func (p *StreamingProcessor) ProcessLine(line string) []byte {
 			}
 		}
 		if finishReason != "" {
-			_, _ = result.Write(p.emitFinish(finishReason))
+			if p.deferFinish {
+				p.finishReason = finishReason
+			} else {
+				_, _ = result.Write(p.emitFinish(finishReason))
+			}
 		}
 	}
 
@@ -175,7 +185,7 @@ func (p *StreamingProcessor) Finish() ([]byte, *ClaudeUsage) {
 
 	var result bytes.Buffer
 	if !p.messageStopSent {
-		_, _ = result.Write(p.emitFinish(""))
+		_, _ = result.Write(p.emitFinish(p.finishReason))
 	}
 
 	return result.Bytes(), usage
@@ -346,6 +356,7 @@ func (p *StreamingProcessor) processText(text, signature string) []byte {
 		p.trailingSignature = ""
 	}
 
+	p.hasContent = true
 	// 非空 text 带签名 - 特殊处理
 	if signature != "" {
 		_, _ = result.Write(p.startBlock(BlockTypeText, map[string]any{
@@ -368,7 +379,6 @@ func (p *StreamingProcessor) processText(text, signature string) []byte {
 		}))
 	}
 
-	p.hasContent = true
 	_, _ = result.Write(p.emitDelta("text_delta", map[string]any{
 		"text": text,
 	}))
@@ -533,10 +543,10 @@ func (p *StreamingProcessor) emitFinish(finishReason string) []byte {
 
 	// 确定 stop_reason
 	stopReason := "end_turn"
-	if p.usedTool {
-		stopReason = "tool_use"
-	} else if finishReason == "MAX_TOKENS" {
+	if finishReason == "MAX_TOKENS" {
 		stopReason = "max_tokens"
+	} else if p.usedTool {
+		stopReason = "tool_use"
 	}
 
 	usage := ClaudeUsage{

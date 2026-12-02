@@ -277,10 +277,10 @@ func (p *NonStreamingProcessor) buildResponse(geminiResp *GeminiResponse, respon
 	}
 
 	stopReason := "end_turn"
-	if p.hasToolCall {
-		stopReason = "tool_use"
-	} else if finishReason == "MAX_TOKENS" {
+	if finishReason == "MAX_TOKENS" {
 		stopReason = "max_tokens"
+	} else if p.hasToolCall {
+		stopReason = "tool_use"
 	}
 
 	// 注意：Gemini 的 promptTokenCount 包含 cachedContentTokenCount，

@@ -3347,7 +3347,7 @@ func nextGeminiDailyResetUnix() *int64 {
 
 func ensureGeminiFunctionCallThoughtSignatures(body []byte) []byte {
 	// Fast path: only run when functionCall is present.
-	if !bytes.Contains(body, []byte(`"functionCall"`)) {
+	if !bytes.Contains(body, []byte(`"functionCall"`)) && !bytes.Contains(body, []byte(`"function_call"`)) {
 		return body
 	}
 
@@ -3371,19 +3371,37 @@ func ensureGeminiFunctionCallThoughtSignatures(body []byte) []byte {
 		if !ok || len(partsAny) == 0 {
 			continue
 		}
+		if cm["role"] != "model" {
+			continue
+		}
+		firstCall := true
 		for _, p := range partsAny {
 			pm, ok := p.(map[string]any)
 			if !ok || pm == nil {
 				continue
 			}
-			if fc, ok := pm["functionCall"].(map[string]any); !ok || fc == nil {
+			fc, _ := pm["functionCall"].(map[string]any)
+			if fc == nil {
+				fc, _ = pm["function_call"].(map[string]any)
+			}
+			if fc == nil {
 				continue
 			}
-			ts, _ := pm["thoughtSignature"].(string)
-			if strings.TrimSpace(ts) == "" {
-				pm["thoughtSignature"] = geminiDummyThoughtSignature
+			key := "thoughtSignature"
+			if _, ok := pm[key]; !ok {
+				if _, ok := pm["thought_signature"]; ok {
+					key = "thought_signature"
+				}
+			}
+			ts, _ := pm[key].(string)
+			if firstCall && strings.TrimSpace(ts) == "" {
+				pm[key] = geminiDummyThoughtSignature
+				modified = true
+			} else if !firstCall && ts == geminiDummyThoughtSignature {
+				delete(pm, key)
 				modified = true
 			}
+			firstCall = false
 		}
 	}
 

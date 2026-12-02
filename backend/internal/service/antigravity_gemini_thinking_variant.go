@@ -1,7 +1,6 @@
 package service
 
 import (
-	"encoding/json"
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
@@ -67,15 +66,6 @@ var antigravityBuiltinTierModels = map[string]bool{
 	"claude-sonnet-5-5-high": true, "claude-sonnet-5-5-medium": true, "claude-sonnet-5-5-low": true,
 }
 
-type geminiThinkingConfigProbe struct {
-	GenerationConfig struct {
-		ThinkingConfig *struct {
-			ThinkingBudget *json.Number `json:"thinkingBudget"`
-			ThinkingLevel  string       `json:"thinkingLevel"`
-		} `json:"thinkingConfig"`
-	} `json:"generationConfig"`
-}
-
 // hasGeminiThinkingVariantSuffix 判断模型名是否已经带了思考深度后缀。
 func hasGeminiThinkingVariantSuffix(model string) bool {
 	for _, suffix := range geminiThinkingVariantSuffixes {
@@ -122,25 +112,16 @@ func thinkingLevelFromBudget(budget float64) string {
 // geminiThinkingLevelFromBody 从 Gemini 原生请求体推导期望的思考档位。
 // 解析失败或未携带 thinkingConfig 时返回 "high"。
 func geminiThinkingLevelFromBody(body []byte) string {
-	if len(body) == 0 {
-		return "high"
-	}
-	var probe geminiThinkingConfigProbe
-	if err := json.Unmarshal(body, &probe); err != nil || probe.GenerationConfig.ThinkingConfig == nil {
-		return "high"
-	}
-	tc := probe.GenerationConfig.ThinkingConfig
-	if level := thinkingLevelFromEffort(tc.ThinkingLevel); level != "" {
+	root := gjson.ParseBytes(body)
+	tc := agField(agField(root, "generationConfig", "generation_config"), "thinkingConfig", "thinking_config")
+	if level := thinkingLevelFromEffort(agField(tc, "thinkingLevel", "thinking_level").String()); level != "" {
 		return level
 	}
-	if tc.ThinkingBudget == nil {
-		return "high"
+	budget := agField(tc, "thinkingBudget", "thinking_budget")
+	if budget.Type == gjson.Number {
+		return thinkingLevelFromBudget(budget.Float())
 	}
-	budget, err := tc.ThinkingBudget.Float64()
-	if err != nil {
-		return "high"
-	}
-	return thinkingLevelFromBudget(budget)
+	return "high"
 }
 
 // geminiThinkingLevelFromClaudeBody 结合 output_config.effort 与 thinking 配置推导档位。

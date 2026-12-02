@@ -1018,7 +1018,7 @@ func TestEnsureGeminiFunctionCallThoughtSignatures_InsertsWhenMissing(t *testing
 	geminiReq := map[string]any{
 		"contents": []any{
 			map[string]any{
-				"role": "user",
+				"role": "model",
 				"parts": []any{
 					map[string]any{
 						"functionCall": map[string]any{

@@ -35,6 +35,15 @@ func TestAntigravityMalformedFunctionCallNonStreaming(t *testing.T) {
 					handle = svc.handleChatCompletionsNonStreamingFromAntigravity
 				}
 				_, err := handle(c, resp, time.Now(), "test-model")
+				if tc.status == http.StatusBadGateway && tc.name != "error after parts" {
+					var failover *UpstreamFailoverError
+					require.ErrorAs(t, err, &failover)
+					require.Contains(t, string(failover.ResponseBody), "MALFORMED_FUNCTION_CALL")
+					require.True(t, failover.RequestScopedTransient)
+					require.Equal(t, 1, failover.SameAccountRetryMax)
+					require.False(t, c.Writer.Written())
+					return
+				}
 				require.Equal(t, tc.status, recorder.Code)
 				if tc.status == http.StatusBadGateway {
 					require.Error(t, err)

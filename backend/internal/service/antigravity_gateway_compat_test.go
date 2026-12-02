@@ -1244,41 +1244,42 @@ func TestAntigravityCompatKeepaliveAfterFirstEvent(t *testing.T) {
 }
 
 func TestAntigravityCompatPreContentKeepalive(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	for _, tt := range []struct {
-		name    string
-		adapter antigravityCompatStreamAdapter
-		want    string
-	}{
-		{"chat completions", newAntigravityChatStreamAdapter("gemini-3.1-pro", false), "data: "},
-		{"responses", newAntigravityResponsesStreamAdapter("gemini-3.1-pro"), "event: "},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			c, recorder := newAntigravityCompatContext(http.MethodPost, "/", nil)
-			writer := newAntigravityClientWriter(c.Writer, c.Writer, "test")
-			writer.beforeFirstWrite = func() { c.Header("Content-Type", "text/event-stream") }
-			start := time.Now().Add(-20 * time.Second)
-			session := newAntigravityCompatStreamSession("gemini-3.1-pro", start, tt.adapter, writer)
-			session.writePreContentKeepalive(start.Add(14 * time.Second))
-			require.Empty(t, recorder.Body.String())
-			session.consumeClaudeData("message_start", `{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant"}}`)
-			require.False(t, session.hasMeaningfulData())
-			session.writePreContentKeepalive(start.Add(14 * time.Second))
-			require.Empty(t, recorder.Body.String())
-			session.writePreContentKeepalive(start.Add(15 * time.Second))
-			require.Equal(t, ": ping\n\n", recorder.Body.String())
-			require.Nil(t, session.firstTokenMs)
-			session.consumeClaudeData("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}`)
-			require.True(t, session.hasMeaningfulData())
-			require.NotNil(t, session.firstTokenMs)
-			require.GreaterOrEqual(t, *session.firstTokenMs, 20000)
-			require.Contains(t, recorder.Body.String(), tt.want)
-			require.Greater(t, strings.Index(recorder.Body.String(), tt.want), strings.Index(recorder.Body.String(), ": ping"))
-			before := recorder.Body.String()
-			session.writePreContentKeepalive(start.Add(30 * time.Second))
-			require.Equal(t, before, recorder.Body.String())
-		})
-	}
+	synctest.Test(t, func(t *testing.T) {
+		svc := newAntigravityCompatService(config.GatewayConfig{StreamDataIntervalTimeout: 1, AntigravityFirstContentTimeout: 600, StreamKeepaliveInterval: 10}, nil)
+		c, rec := newAntigravityCompatContext(http.MethodPost, "/v1/responses", nil)
+		writes := make(chan struct{}, 1)
+		c.Writer = &antigravityCompatNotifyingWriter{ResponseWriter: c.Writer, wrote: writes}
+		reader, writer := io.Pipe()
+		defer reader.Close()
+		resp := &http.Response{StatusCode: 200, Body: reader}
+		done := make(chan error, 1)
+		go func() {
+			_, err := svc.handleResponsesStreamingFromAntigravity(c, resp, time.Now(), "gemini-4-neon-high")
+			done <- err
+		}()
+		synctest.Wait()
+		_, err := io.WriteString(writer, `data: {"usageMetadata":{"promptTokenCount":5}}`+"\n\n")
+		require.NoError(t, err)
+		time.Sleep(29 * time.Second)
+		synctest.Wait()
+		select {
+		case <-writes:
+			t.Fatal("response committed before pre-content heartbeat")
+		default:
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		select {
+		case <-writes:
+		default:
+			t.Fatal("missing pre-content heartbeat")
+		}
+		_, err = io.WriteString(writer, `data: {"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}`+"\n\n")
+		require.NoError(t, err)
+		require.NoError(t, writer.Close())
+		require.NoError(t, <-done)
+		require.Contains(t, rec.Body.String(), "response.completed")
+	})
 }
 
 func TestAntigravityCompatHandlerPreContentKeepalive(t *testing.T) {
@@ -1446,30 +1447,24 @@ func TestAntigravityCompatHandlerErrorsAfterPreContentPing(t *testing.T) {
 }
 
 func TestAntigravityCompatEmptyAfterKeepaliveReportsStreamError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	for _, tt := range []struct {
-		name    string
-		adapter antigravityCompatStreamAdapter
-		want    string
-	}{
-		{"chat completions", newAntigravityChatStreamAdapter("gemini-3.1-pro", false), `"upstream_error"`},
-		{"responses", newAntigravityResponsesStreamAdapter("gemini-3.1-pro"), "event: error"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			c, recorder := newAntigravityCompatContext(http.MethodPost, "/", nil)
-			writer := newAntigravityClientWriter(c.Writer, c.Writer, "test")
-			writer.beforeFirstWrite = func() { c.Header("Content-Type", "text/event-stream") }
-			start := time.Now().Add(-20 * time.Second)
-			session := newAntigravityCompatStreamSession("gemini-3.1-pro", start, tt.adapter, writer)
-			session.consumeClaudeData("message_start", `{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant"}}`)
-			session.writePreContentKeepalive(start.Add(15 * time.Second))
-			result, err := handleAntigravityCompatEmptyStream(c, session)
-			require.Error(t, err)
-			var failoverErr *UpstreamFailoverError
-			require.NotErrorAs(t, err, &failoverErr)
+	for _, protocol := range []string{"chat", "responses"} {
+		t.Run(protocol, func(t *testing.T) {
+			svc := newAntigravityCompatService(config.GatewayConfig{}, nil)
+			c, rec := newAntigravityCompatContext(http.MethodPost, "/", nil)
+			_, err := c.Writer.Write([]byte(": ping\n\n"))
+			require.NoError(t, err)
+			resp := antigravityCompatSuccessResponse()
+			resp.Body = io.NopCloser(strings.NewReader(`data: {"usageMetadata":{"promptTokenCount":8}}` + "\n\n"))
+			var result *antigravityStreamResult
+			if protocol == "chat" {
+				result, err = svc.handleChatCompletionsStreamingFromAntigravity(c, resp, time.Now(), "gemini-4-neon", false)
+			} else {
+				result, err = svc.handleResponsesStreamingFromAntigravity(c, resp, time.Now(), "gemini-4-neon")
+			}
+			require.True(t, IsAntigravityCompatCommittedNoContent(err))
 			require.NotNil(t, result)
+			require.Contains(t, rec.Body.String(), "empty_stream")
 			require.True(t, IsResponseCommitted(c))
-			require.Contains(t, recorder.Body.String(), tt.want)
 		})
 	}
 }
