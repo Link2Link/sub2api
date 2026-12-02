@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -76,6 +77,31 @@ func TestTransformClaudeToGemini_SystemPromptAsUser(t *testing.T) {
 	// Disabled: the historical layout keeps everything in systemInstruction.
 	require.Len(t, inline.Request.Contents, 1)
 	require.Contains(t, partTexts(inline.Request.SystemInstruction.Parts), "You are an AI agent.\n\nThe browser provides no implicit DOM, route, or screenshot context.")
+}
+
+func TestTransformClaudeToGemini_SystemPromptAsUserKeepsToolLoopPrefix(t *testing.T) {
+	transform := func(raw ...string) GeminiRequest {
+		t.Helper()
+		var messages []ClaudeMessage
+		require.NoError(t, json.Unmarshal([]byte("["+strings.Join(raw, ",")+"]"), &messages))
+		tools := []ClaudeTool{{Name: "Read", InputSchema: map[string]any{"type": "object"}}}
+		return transformForSystemPromptTest(t, "Be terse.", messages, tools, true).Request
+	}
+
+	first := transform(ccAsk, ccEnvLatest)
+	next := transform(ccAsk, ccEnv, ccCall1, ccResult1, ccNoticeLast)
+	require.Len(t, first.Contents, 2)
+	require.Equal(t, []string{"Be terse.", "# Environment\nPrimary working directory: /repo", systemPromptEndMarker}, partTexts(first.Contents[0].Parts))
+	require.Equal(t, first.SessionID, next.SessionID)
+	require.Equal(t, mustJSON(t, first.SystemInstruction), mustJSON(t, next.SystemInstruction))
+	require.Len(t, next.Contents, 4)
+	require.Equal(t, mustJSON(t, first.Contents), mustJSON(t, next.Contents[:2]))
+	result := next.Contents[3]
+	require.Equal(t, "user", result.Role)
+	require.Len(t, result.Parts, 2)
+	require.NotNil(t, result.Parts[0].FunctionResponse)
+	require.Equal(t, "toolu_1", result.Parts[0].FunctionResponse.ID)
+	require.Equal(t, "<system-reminder>\nPlain output style is active.\n</system-reminder>", result.Parts[1].Text)
 }
 
 func TestTransformClaudeToGemini_SystemPromptAsUserEdgeCases(t *testing.T) {
