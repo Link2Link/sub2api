@@ -2036,6 +2036,93 @@ describe('AccountUsageCell', () => {
     expect(wrapper.text()).toContain('30d|8|4400000')
   })
 
+  const grokEstimateBarStub = {
+    props: ['label', 'utilization', 'estimatedTotalCost', 'estimatedTotalCostLowConfidence'],
+    template:
+      '<div class="usage-bar">{{ label }}|{{ utilization }}|{{ estimatedTotalCost?.toFixed(2) ?? "none" }}|{{ estimatedTotalCostLowConfidence ? "rough" : "-" }}</div>'
+  }
+
+  it.each([
+    {
+      name: 'regular utilization',
+      id: 4420,
+      weekly: { percent: 20, cost: 3 },
+      monthly: { percent: 8, cost: 9.2 },
+      expected: ['7d|20|15.00|-', '30d|8|115.00|-']
+    },
+    {
+      // Below 5% the estimate is rough; past 100% the bar is capped but the estimate uses the raw value.
+      name: 'low and over-cap utilization',
+      id: 4421,
+      weekly: { percent: 2, cost: 0.5 },
+      monthly: { percent: 150, cost: 30 },
+      expected: ['7d|2|25.00|rough', '30d|100|20.00|-']
+    },
+    {
+      name: 'zero utilization or zero cost',
+      id: 4422,
+      weekly: { percent: 0, cost: 3 },
+      monthly: { percent: 8, cost: 0 },
+      expected: ['7d|0|none|-', '30d|8|none|-']
+    }
+  ])('Grok paid 7d/30d bars estimate total cost from local window cost ($name)', async ({ id, weekly, monthly, expected }) => {
+    getUsage.mockResolvedValue({
+      subscription_tier: 'SuperGrok',
+      grok_billing: {
+        period_type: 'weekly',
+        usage_percent: weekly.percent,
+        used_percent: monthly.percent,
+        monthly_limit_cents: 25_000,
+        plan: 'SuperGrok'
+      },
+      grok_local_usage_7d: { requests: 6, tokens: 1_500_000, cost: weekly.cost, standard_cost: weekly.cost },
+      grok_local_usage_monthly: { requests: 14, tokens: 4_400_000, cost: monthly.cost, standard_cost: monthly.cost }
+    })
+
+    const wrapper = mount(AccountUsageCell, {
+      props: {
+        account: makeAccount({ id, platform: 'grok', type: 'oauth', extra: {} })
+      },
+      global: {
+        stubs: {
+          UsageProgressBar: grokEstimateBarStub,
+          AccountQuotaInfo: true
+        }
+      }
+    })
+
+    await flushPromises()
+    expect(wrapper.findAll('.usage-bar').map((bar) => bar.text())).toEqual(expected)
+  })
+
+  it('Grok Free 24h token bar does not show an estimated total cost', async () => {
+    getUsage.mockResolvedValue({
+      grok_free_token_limit: 1_000_000,
+      grok_billing: { period_type: 'weekly', usage_percent: null, plan: '' },
+      grok_local_usage_24h: {
+        requests: 12,
+        tokens: 500_000,
+        cost: 0.12,
+        standard_cost: 0.12
+      }
+    })
+
+    const wrapper = mount(AccountUsageCell, {
+      props: {
+        account: makeAccount({ id: 4423, platform: 'grok', type: 'oauth', extra: {} })
+      },
+      global: {
+        stubs: {
+          UsageProgressBar: grokEstimateBarStub,
+          AccountQuotaInfo: true
+        }
+      }
+    })
+
+    await flushPromises()
+    expect(wrapper.findAll('.usage-bar').map((bar) => bar.text())).toEqual(['24h|50|none|-'])
+  })
+
   it('Grok paid hides zero prepaid and hides used/limit when monthly limit is 0', async () => {
     getUsage.mockResolvedValue({
       subscription_tier: 'SuperGrok',

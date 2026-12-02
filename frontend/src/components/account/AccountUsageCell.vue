@@ -468,6 +468,8 @@
             :utilization="grokWeeklyBillingBar.utilization"
             :resets-at="grokWeeklyBillingBar.resetsAt"
             :window-stats="grokWeeklyBillingBar.windowStats"
+            :estimated-total-cost="grokWeeklyBillingBar.estimatedTotalCost"
+            :estimated-total-cost-low-confidence="grokWeeklyBillingBar.estimateLowConfidence"
             :show-now-when-idle="true"
             color="indigo"
           />
@@ -477,6 +479,8 @@
             :utilization="grokMonthlyBillingBar.utilization"
             :resets-at="grokMonthlyBillingBar.resetsAt"
             :window-stats="grokMonthlyBillingBar.windowStats"
+            :estimated-total-cost="grokMonthlyBillingBar.estimatedTotalCost"
+            :estimated-total-cost-low-confidence="grokMonthlyBillingBar.estimateLowConfidence"
             :show-now-when-idle="true"
             color="indigo"
           />
@@ -980,7 +984,7 @@ interface AntigravityUsageResult {
 
 // Below this utilization the estimated total cost (cost × 100 / utilization) magnifies small
 // errors in the reported utilization, so it is shown as a rough figure.
-const ANTIGRAVITY_ESTIMATE_RELIABLE_UTILIZATION = 5
+const ESTIMATE_RELIABLE_UTILIZATION = 5
 
 // The real group windows take precedence over the per-model fallback. Account usage carries each
 // window's local stats (monitor snapshots do not), the basis of its estimated total cost.
@@ -995,7 +999,7 @@ const antigravityQuotaGroupBars = computed(() =>
       ...bar,
       estimatedTotalCost,
       estimateLowConfidence:
-        estimatedTotalCost != null && bar.rawUtilization < ANTIGRAVITY_ESTIMATE_RELIABLE_UTILIZATION
+        estimatedTotalCost != null && bar.rawUtilization < ESTIMATE_RELIABLE_UTILIZATION
     }
   })
 )
@@ -1329,6 +1333,22 @@ interface GrokQuotaBarInfo {
   utilization: number
   resetsAt: string | null
   windowStats?: WindowStats | null
+  estimatedTotalCost: number | null
+  estimateLowConfidence: boolean
+}
+
+// The bar clamps utilization to 0–100, but the estimate uses the raw value: past 100% the
+// window cost already exceeds the cap, and cost × 100 / raw still gives the cost at 100%.
+const grokBarEstimate = (rawUtilization: number, windowStats?: WindowStats | null) => {
+  const estimatedTotalCost = estimateWindowTotalCost({
+    utilization: rawUtilization,
+    window_stats: windowStats
+  })
+  return {
+    estimatedTotalCost,
+    estimateLowConfidence:
+      estimatedTotalCost != null && rawUtilization < ESTIMATE_RELIABLE_UTILIZATION
+  }
 }
 
 const grokBilling = computed(() => usageInfo.value?.grok_billing || null)
@@ -1343,10 +1363,12 @@ const grokWeeklyBillingBar = computed((): GrokQuotaBarInfo | null => {
   if (billing?.period_type?.toLowerCase() !== 'weekly' || billing.usage_percent == null) {
     return null
   }
+  const windowStats = grokLocalUsage7d.value
   return {
     utilization: Math.min(100, Math.max(0, billing.usage_percent)),
     resetsAt: billing.period_end || null,
-    windowStats: grokLocalUsage7d.value
+    windowStats,
+    ...grokBarEstimate(billing.usage_percent, windowStats)
   }
 })
 // Monthly used/limit % from billing probe (used_percent or derived from cents).
@@ -1368,10 +1390,12 @@ const grokMonthlyBillingBar = computed((): GrokQuotaBarInfo | null => {
   if (billing.period_type?.toLowerCase() === 'weekly' && billing.monthly_limit_cents == null) {
     return null
   }
+  const windowStats = grokLocalUsageMonthly.value
   return {
     utilization: Math.min(100, Math.max(0, utilization)),
     resetsAt: billing.billing_period_end || billing.period_end || null,
-    windowStats: grokLocalUsageMonthly.value
+    windowStats,
+    ...grokBarEstimate(utilization, windowStats)
   }
 })
 const formatGrokMoney = (value?: number | null) => {
