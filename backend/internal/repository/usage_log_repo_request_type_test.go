@@ -1275,8 +1275,8 @@ func TestUsageLogRepositoryGetModelStatsOutputTPSFilterSQL(t *testing.T) {
 	end := start.Add(24 * time.Hour)
 
 	mock.ExpectQuery(
-		"(?s)COUNT\\(\\*\\) FILTER \\(WHERE output_tokens > 0 AND duration_ms > 0 AND image_count = 0 AND image_output_tokens = 0 AND COALESCE\\(video_count, 0\\) = 0 AND COALESCE\\(billing_mode, ''\\) <> 'image' AND request_type IN \\(1, 2, 3, 4\\)\\) as tps_sample_count,.*" +
-			"AVG\\(output_tokens \\* 1000\\.0 / duration_ms\\) FILTER \\(WHERE .*\\) as avg_output_tps,.*" +
+		"(?s)COUNT\\(\\*\\) FILTER \\(WHERE output_tokens > 0 AND duration_ms > 0 AND image_count = 0 AND image_output_tokens = 0 AND COALESCE\\(video_count, 0\\) = 0 AND COALESCE\\(billing_mode, ''\\) <> 'image' AND request_type IN \\(1, 2, 3, 4\\)\\) as tps_sample_count,.*"+
+			"AVG\\(output_tokens \\* 1000\\.0 / duration_ms\\) FILTER \\(WHERE .*\\) as avg_output_tps,.*"+
 			"SUM\\(output_tokens\\) FILTER \\(WHERE .*\\) \\* 1000\\.0 / NULLIF\\(SUM\\(duration_ms\\) FILTER \\(WHERE .*\\), 0\\) as weighted_output_tps",
 	).
 		WithArgs(start, end).

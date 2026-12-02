@@ -157,8 +157,11 @@ func TestAntigravityNeonWireChat404(t *testing.T) {
 	require.Equal(t, rawErrBody, fields["upstream_error_body"])
 	require.NotEmpty(t, fields["v1_request_id"])
 	require.Contains(t, fields["upstream_url"], "/v1internal:streamGenerateContent")
-	require.Greater(t, fields["wire_body_bytes"].(int64), int64(0))
-	require.Greater(t, fields["contents_count"].(int64), int64(0))
+	for _, key := range []string{"wire_body_bytes", "contents_count"} {
+		value, ok := fields[key].(int64)
+		require.True(t, ok, "%s must be an int64", key)
+		require.Positive(t, value, key)
+	}
 	for _, v := range fields {
 		require.NotContains(t, fmt.Sprint(v), "secret-user-prompt-do-not-log")
 	}
