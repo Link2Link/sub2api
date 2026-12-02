@@ -468,6 +468,49 @@
             </button>
           </template>
 
+          <!-- 今日费用列自定义表头：单指标（今日实际费用）当前页排序，点击三态循环 desc → asc → off -->
+          <template #header-today_cost="{ column }">
+            <div class="flex items-center gap-1.5">
+              <span>{{ column.label }}</span>
+              <button
+                type="button"
+                class="flex items-center rounded px-1 py-0.5 transition-colors hover:bg-gray-200 dark:hover:bg-dark-700"
+                :class="isUsageSortActive('today_cost', 'today')
+                  ? 'text-primary-600 dark:text-primary-400'
+                  : 'text-gray-400 dark:text-dark-500'"
+                :title="`${t('admin.users.sortBy')} (${t('admin.users.sortCurrentPageOnly')})`"
+                data-test="usage-sort-today_cost"
+                @click.stop="toggleUsageSort('today_cost', 'today')"
+              >
+                <svg
+                  v-if="isUsageSortActive('today_cost', 'today')"
+                  class="h-3.5 w-3.5"
+                  :class="{ 'rotate-180': getUsageSortOrder('today_cost', 'today') === 'desc' }"
+                  fill="currentColor"
+                  viewBox="0 0 20 20"
+                >
+                  <path
+                    fill-rule="evenodd"
+                    d="M14.707 12.707a1 1 0 01-1.414 0L10 9.414l-3.293 3.293a1 1 0 01-1.414-1.414l4-4a1 1 0 011.414 0l4 4a1 1 0 010 1.414z"
+                    clip-rule="evenodd"
+                  />
+                </svg>
+                <svg v-else class="h-3.5 w-3.5" fill="currentColor" viewBox="0 0 20 20">
+                  <path d="M10 3l-4 5h8l-4-5zM10 17l4-5H6l4 5z" />
+                </svg>
+              </button>
+            </div>
+          </template>
+
+          <template #cell-today_cost="{ row }">
+            <span
+              class="font-medium text-gray-900 dark:text-white"
+              :data-test="`today-cost-${row.id}`"
+            >
+              ${{ (usageStats[row.id]?.today_actual_cost ?? 0).toFixed(4) }}
+            </span>
+          </template>
+
           <!-- 用量列自定义表头：列名 + 单个排序图标按钮，点击展开"今日/近30天"菜单。
                column.sortable=false，DataTable 内置点击逻辑不会触发；
                菜单项三态循环：desc → asc → off。 -->
@@ -906,6 +949,7 @@ const allColumns = computed<Column[]>(() => [
   { key: 'groups', label: t('admin.users.columns.groups'), sortable: false },
   { key: 'subscriptions', label: t('admin.users.columns.subscriptions'), sortable: false },
   { key: 'balance', label: t('admin.users.columns.balance'), sortable: true },
+  { key: 'today_cost', label: t('admin.users.columns.todayCost'), sortable: false },
   { key: 'balance_platform_quota', label: t('admin.users.columns.balancePlatformQuota'), sortable: false },
   { key: 'usage', label: t('admin.users.columns.usage'), sortable: false },
   { key: 'usage_anthropic', label: t('admin.users.columns.usageAnthropic'), sortable: false },
@@ -1012,7 +1056,7 @@ const toggleColumn = (key: string) => {
     hiddenColumns.add(key)
   }
   saveColumnsToStorage()
-  if (wasHidden && (key === 'usage' || key.startsWith('usage_') || key.startsWith('attr_') || key === 'balance_platform_quota')) {
+  if (wasHidden && (key === 'today_cost' || key === 'usage' || key.startsWith('usage_') || key.startsWith('attr_') || key === 'balance_platform_quota')) {
     refreshCurrentPageSecondaryData()
   }
   if (key === 'subscriptions') {
@@ -1025,12 +1069,14 @@ const toggleColumn = (key: string) => {
 
 // Check if column is visible (not in hidden set)
 const isColumnVisible = (key: string) => !hiddenColumns.has(key)
-// usage 主列或任意 usage_<platform> 子列可见时都需要批量拉取用量数据
-// 列 key → 平台名（'usage' 主列汇总所有平台时为 null）
+// today_cost、usage 主列或任意 usage_<platform> 子列可见时都需要批量拉取用量数据
+// 列 key → 平台名（'usage' / 'today_cost' 汇总所有平台时为 null）
 // 显式数组取代 Object.keys()：保证迭代顺序（决定列头排序按钮渲染顺序）
 // 不会因 JS 引擎差异或 USAGE_COLUMN_PLATFORMS 属性顺序调整而静默变化。
 const USAGE_COLUMN_KEYS: readonly string[] = ['usage', 'usage_anthropic', 'usage_openai', 'usage_gemini', 'usage_antigravity']
+const SORTABLE_USAGE_COLUMN_KEYS: readonly string[] = ['today_cost', ...USAGE_COLUMN_KEYS]
 const USAGE_COLUMN_PLATFORMS: Record<string, string | null> = {
+  today_cost: null,
   usage: null,
   usage_anthropic: 'anthropic',
   usage_openai: 'openai',
@@ -1039,7 +1085,10 @@ const USAGE_COLUMN_PLATFORMS: Record<string, string | null> = {
 }
 const PLATFORM_USAGE_COLUMNS = USAGE_COLUMN_KEYS.filter((k) => k !== 'usage')
 const hasVisibleUsageColumn = computed(
-  () => !hiddenColumns.has('usage') || PLATFORM_USAGE_COLUMNS.some((k) => !hiddenColumns.has(k))
+  () =>
+    !hiddenColumns.has('today_cost') ||
+    !hiddenColumns.has('usage') ||
+    PLATFORM_USAGE_COLUMNS.some((k) => !hiddenColumns.has(k))
 )
 const hasVisibleGroupsColumn = computed(() => !hiddenColumns.has('groups'))
 const hasVisiblePlatformQuotaColumn = computed(() => !hiddenColumns.has('balance_platform_quota'))
@@ -1248,8 +1297,10 @@ const loadInitialUsageSort = (): UsageSortState => {
     const raw = localStorage.getItem(USAGE_SORT_STORAGE_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<{ key: string; metric: string; order: string }>
-    if (!parsed.key || !USAGE_COLUMN_KEYS.includes(parsed.key)) return null
-    const metric: UsageMetric = parsed.metric === 'total' ? 'total' : 'today'
+    if (!parsed.key || !SORTABLE_USAGE_COLUMN_KEYS.includes(parsed.key)) return null
+    const metric: UsageMetric = parsed.key === 'today_cost'
+      ? 'today'
+      : parsed.metric === 'total' ? 'total' : 'today'
     const order: 'asc' | 'desc' = parsed.order === 'asc' ? 'asc' : 'desc'
     return { key: parsed.key, metric, order }
   } catch {

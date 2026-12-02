@@ -29,6 +29,16 @@ const rawUsageLogModelColumn = "model"
 // 配合 `FROM usage_logs ul` JOIN 查询使用。
 const usageLogSuccessFilterUL = "ul.actual_cost > 0"
 
+// usageLogOutputTPSFilterExpr 返回端到端输出 TPS 的有效样本过滤条件，
+// 与 ops_repo_dashboard.go 的 queryOutputTPS 以及前端 formatUsageOutputRate 口径一致：
+// 仅统计输出 token > 0、总耗时 > 0 的文本生成请求（排除图片、视频、Live 及 unknown）。
+func usageLogOutputTPSFilterExpr() string {
+	return fmt.Sprintf(
+		"output_tokens > 0 AND duration_ms > 0 AND image_count = 0 AND image_output_tokens = 0 AND COALESCE(video_count, 0) = 0 AND COALESCE(billing_mode, '') <> 'image' AND request_type IN (%d, %d, %d, %d)",
+		service.RequestTypeSync, service.RequestTypeStream, service.RequestTypeWSV2, service.RequestTypeCyberBlocked,
+	)
+}
+
 // usageLogEffectivePlatformExpr 用于按"有效平台"维度聚合 usage_logs：
 // 优先取请求实际走的分组 platform，若分组未设置 platform 再 fallback 到 account.platform。
 // Composite groups are a routing layer, so platform analytics must use the

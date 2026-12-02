@@ -27,7 +27,7 @@ const agFirstLeg = `{"response":{"candidates":[{"content":{"role":"model","parts
 const agToolLeg = `{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"lookup","id":"call-1","args":{"q":"second segment"}},"thoughtSignature":"signature"}]},"finishReason":"STOP"}],"usageMetadata":{"candidatesTokenCount":4}}`
 const agTailUsage = `{"usageMetadata":{"candidatesTokenCount":6,"thoughtsTokenCount":1}}`
 
-func forwardAntigravityFixture(t *testing.T, protocol string, stream bool, upstream HTTPUpstream) (*ForwardResult, error, string, bool, int) {
+func forwardAntigravityFixture(t *testing.T, protocol string, stream bool, upstream HTTPUpstream) (*ForwardResult, string, bool, int, error) {
 	t.Helper()
 	model := "gemini-4-neon"
 	svc := newAntigravityCompatService(config.GatewayConfig{}, upstream)
@@ -50,7 +50,7 @@ func forwardAntigravityFixture(t *testing.T, protocol string, stream bool, upstr
 	default:
 		t.Fatalf("unknown protocol %s", protocol)
 	}
-	return result, err, rec.Body.String(), c.Writer.Written(), rec.Code
+	return result, rec.Body.String(), c.Writer.Written(), rec.Code, err
 }
 
 func TestAntigravityContinuationAllEntrypoints(t *testing.T) {
@@ -58,7 +58,7 @@ func TestAntigravityContinuationAllEntrypoints(t *testing.T) {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/stream=%t", protocol, stream), func(t *testing.T) {
 				upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{agFixture(agFirstLeg), agFixture(agToolLeg, agTailUsage)}}
-				result, err, wire, _, status := forwardAntigravityFixture(t, protocol, stream, upstream)
+				result, wire, _, status, err := forwardAntigravityFixture(t, protocol, stream, upstream)
 				require.NoError(t, err)
 				require.Equal(t, 200, status)
 				require.Contains(t, wire, "first segment")
@@ -93,7 +93,8 @@ func TestAntigravityContinuationAllEntrypoints(t *testing.T) {
 				require.NoError(t, json.Unmarshal(upstream.requestBodies[1], &b))
 				require.NotEqual(t, a["requestId"], b["requestId"])
 				b["requestId"] = a["requestId"]
-				request := b["request"].(map[string]any)
+				request, ok := b["request"].(map[string]any)
+				require.True(t, ok)
 				require.Equal(t, "resume-secret", request["continuationToken"])
 				delete(request, "continuationToken")
 				require.Equal(t, a, b)
@@ -113,7 +114,7 @@ func TestAntigravityZeroOutputAllEntrypoints(t *testing.T) {
 					if reason != "" {
 						frames = append(frames, fmt.Sprintf(`{"candidates":[{"finishReason":%q}]}`, reason))
 					}
-					_, err, wire, written, _ := forwardAntigravityFixture(t, protocol, stream, &queuedHTTPUpstreamStub{responses: []*http.Response{agFixture(frames...)}})
+					_, wire, written, _, err := forwardAntigravityFixture(t, protocol, stream, &queuedHTTPUpstreamStub{responses: []*http.Response{agFixture(frames...)}})
 					var failover *UpstreamFailoverError
 					require.ErrorAs(t, err, &failover)
 					require.Equal(t, 1, failover.SameAccountRetryMax)
@@ -124,7 +125,7 @@ func TestAntigravityZeroOutputAllEntrypoints(t *testing.T) {
 			}
 		}
 		t.Run(protocol+"/after-thought", func(t *testing.T) {
-			_, err, wire, _, _ := forwardAntigravityFixture(t, protocol, true, &queuedHTTPUpstreamStub{responses: []*http.Response{agFixture(thought, `{"response":{"candidates":[{"finishReason":"MALFORMED_FUNCTION_CALL"}]}}`)}})
+			_, wire, _, _, err := forwardAntigravityFixture(t, protocol, true, &queuedHTTPUpstreamStub{responses: []*http.Response{agFixture(thought, `{"response":{"candidates":[{"finishReason":"MALFORMED_FUNCTION_CALL"}]}}`)}})
 			require.Error(t, err)
 			var failover *UpstreamFailoverError
 			require.NotErrorAs(t, err, &failover)
@@ -163,7 +164,7 @@ func TestAntigravityContinuationFailureBoundaries(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			u := &queuedHTTPUpstreamStub{responses: tc.legs}
-			_, err, wire, _, _ := forwardAntigravityFixture(t, "chat", true, u)
+			_, wire, _, _, err := forwardAntigravityFixture(t, "chat", true, u)
 			if tc.success {
 				require.NoError(t, err)
 			} else {

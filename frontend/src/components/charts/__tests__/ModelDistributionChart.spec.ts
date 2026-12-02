@@ -21,8 +21,16 @@ const messages: Record<string, string> = {
   'admin.dashboard.standard': 'Standard',
   'admin.dashboard.metricTokens': 'By Tokens',
   'admin.dashboard.metricActualCost': 'By Actual Cost',
+  'admin.dashboard.metricTps': 'By TPS',
+  'admin.dashboard.tps': 'TPS',
+  'admin.dashboard.noTpsDataAvailable': 'No valid speed samples',
   'admin.dashboard.noDataAvailable': 'No data available',
   'admin.redeem.userPrefix': 'User #{id}',
+  'usage.weightedTps': 'Weighted TPS',
+  'usage.avgTps': 'Avg TPS',
+  'usage.tpsSamples': 'Valid samples',
+  'usage.tpsTooltipSummary': 'Weighted TPS: {weighted} tok/s · Avg TPS: {avg} tok/s · Samples: {samples}',
+  'usage.tpsHeaderHint': 'End-to-end weighted output speed',
 }
 
 vi.mock('vue-i18n', async () => {
@@ -44,6 +52,10 @@ vi.mock('vue-chartjs', () => ({
   Doughnut: {
     props: ['data'],
     template: '<div class="chart-data">{{ JSON.stringify(data) }}</div>',
+  },
+  Bar: {
+    props: ['data', 'options'],
+    template: '<div class="bar-chart-data">{{ JSON.stringify(data) }}</div>',
   },
 }))
 
@@ -197,5 +209,86 @@ describe('ModelDistributionChart', () => {
     expect(rows[3].text()).toContain('4')
     expect(rows[3].text()).toContain('400')
     expect(rows[3].text()).toContain('$10.00')
+  })
+
+  it('renders TPS column, horizontal bar chart, and sorts empty samples last when showTps is enabled', async () => {
+    const tpsStats = [
+      {
+        ...modelStats[0],
+        model: 'slow-model',
+        tps_sample_count: 5,
+        weighted_output_tps: 24.4,
+        avg_output_tps: 26.1,
+      },
+      {
+        ...modelStats[1],
+        model: 'fast-model',
+        tps_sample_count: 10,
+        weighted_output_tps: 68.7,
+        avg_output_tps: 71.2,
+      },
+      {
+        ...modelStats[1],
+        model: 'image-model',
+        tps_sample_count: 0,
+        weighted_output_tps: null,
+        avg_output_tps: null,
+      },
+    ]
+
+    const wrapper = mount(ModelDistributionChart, {
+      props: {
+        modelStats: tpsStats,
+        showMetricToggle: true,
+        showTps: true,
+        metric: 'tps',
+      },
+      global: {
+        stubs: {
+          LoadingSpinner: true,
+        },
+      },
+    })
+
+    expect(wrapper.find('[data-testid="metric-toggle-tps"]').exists()).toBe(true)
+    const barData = JSON.parse(wrapper.find('.bar-chart-data').text())
+    expect(barData.labels).toEqual(['fast-model', 'slow-model'])
+    expect(barData.datasets[0].data).toEqual([68.7, 24.4])
+
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows).toHaveLength(3)
+    expect(rows[0].text()).toContain('fast-model')
+    expect(rows[0].find('[data-testid="model-tps-cell"]').text()).toBe('68.7')
+    expect(rows[0].find('[data-testid="model-tps-cell"]').attributes('title')).toContain('Weighted TPS: 68.7 tok/s')
+    expect(rows[1].text()).toContain('slow-model')
+    expect(rows[1].find('[data-testid="model-tps-cell"]').text()).toBe('24.4')
+    expect(rows[2].text()).toContain('image-model')
+    expect(rows[2].find('[data-testid="model-tps-cell"]').text()).toBe('—')
+  })
+
+  it('shows empty TPS state in bar chart slot when no models have valid TPS samples', () => {
+    const wrapper = mount(ModelDistributionChart, {
+      props: {
+        modelStats: [
+          {
+            ...modelStats[0],
+            tps_sample_count: 0,
+            weighted_output_tps: null,
+            avg_output_tps: null,
+          },
+        ],
+        showMetricToggle: true,
+        showTps: true,
+        metric: 'tps',
+      },
+      global: {
+        stubs: {
+          LoadingSpinner: true,
+        },
+      },
+    })
+
+    expect(wrapper.find('[data-testid="tps-empty-chart"]').text()).toContain('No valid speed samples')
+    expect(wrapper.find('[data-testid="model-tps-cell"]').text()).toBe('—')
   })
 })

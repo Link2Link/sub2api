@@ -17,6 +17,8 @@ const messages: Record<string, string> = {
   'usage.accountCost': 'Cost',
   'usage.standardCost': 'Standard',
   'usage.avgDuration': 'Avg Duration',
+  'usage.outputTps': 'Output TPS',
+  'usage.tpsTooltipSummary': 'Weighted TPS: {weighted} tok/s · Avg TPS: {avg} tok/s · Samples: {samples}',
 }
 
 vi.mock('vue-i18n', async () => {
@@ -24,7 +26,12 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
-      t: (key: string) => messages[key] ?? key,
+      t: (key: string, params?: Record<string, unknown>) => {
+        const message = messages[key] ?? key
+        return params
+          ? message.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name]))
+          : message
+      },
     }),
   }
 })
@@ -82,5 +89,51 @@ describe('UsageStatsCards', () => {
     // 浮层挂到 body 且默认 display: none，固定宽度不会撑宽窄屏页面
     const tooltip = wrapper.get('[role="tooltip"]')
     expect(tooltip.isVisible()).toBe(false)
+  })
+
+  it('shows overall weighted output TPS when valid samples exist', () => {
+    const wrapper = mount(UsageStatsCards, {
+      props: {
+        stats: {
+          ...stats,
+          tps_sample_count: 12,
+          weighted_output_tps: 45.6,
+          avg_output_tps: 49.1,
+        },
+      },
+      global: {
+        stubs: {
+          Icon: true,
+          Teleport: true,
+        },
+      },
+    })
+
+    const tpsEl = wrapper.get('[data-testid="stats-output-tps"]')
+    expect(tpsEl.text()).toContain('45.6 tok/s')
+    expect(tpsEl.attributes('title')).toContain('Weighted TPS: 45.6 tok/s')
+    expect(tpsEl.attributes('title')).toContain('Avg TPS: 49.1 tok/s')
+    expect(tpsEl.attributes('title')).toContain('Samples: 12')
+  })
+
+  it('hides output TPS subtitle when no valid TPS samples exist', () => {
+    const wrapper = mount(UsageStatsCards, {
+      props: {
+        stats: {
+          ...stats,
+          tps_sample_count: 0,
+          weighted_output_tps: null,
+          avg_output_tps: null,
+        },
+      },
+      global: {
+        stubs: {
+          Icon: true,
+          Teleport: true,
+        },
+      },
+    })
+
+    expect(wrapper.find('[data-testid="stats-output-tps"]').exists()).toBe(false)
   })
 })

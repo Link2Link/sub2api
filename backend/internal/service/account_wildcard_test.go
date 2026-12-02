@@ -5,7 +5,6 @@ package service
 import (
 	"testing"
 
-	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 )
 
@@ -421,83 +420,17 @@ func TestAccountGetMappedModel(t *testing.T) {
 	}
 }
 
-func TestAccountGetModelMapping_AntigravityNormalizesGemini31ProAliases(t *testing.T) {
-	t.Parallel()
-
-	account := &Account{
-		Platform: PlatformAntigravity,
-		Credentials: map[string]any{
-			"model_mapping": map[string]any{
-				domain.AntigravityGemini31ProAgentModel: domain.AntigravityGemini31ProAgentModel,
-				"gemini-3.1-pro-high":                   "gemini-3.1-pro-high",
-				"gemini-3.1-pro-preview":                "gemini-3.1-pro-high",
-			},
-		},
+func TestAntigravityRetiredModelsRequireExplicitMapping(t *testing.T) {
+	account := &Account{Platform: PlatformAntigravity}
+	for _, id := range []string{"gemini-3.1-pro", "gemini-3.1-pro-high", "gemini-3.1-pro-preview-customtools", "gemini-3.1-flash-image", "gemini-pro-agent", "gemini-3-pro-image"} {
+		if got := mapAntigravityModel(account, id); got != "" {
+			t.Errorf("default route for retired %s: %s", id, got)
+		}
 	}
-
-	mapping := account.GetModelMapping()
-
-	if got := mapping["gemini-3.1-pro"]; got != domain.AntigravityGemini31ProAgentModel {
-		t.Fatalf("expected gemini-3.1-pro to map to %q, got %q", domain.AntigravityGemini31ProAgentModel, got)
-	}
-	if got := mapping["gemini-3.1-pro-high"]; got != domain.AntigravityGemini31ProAgentModel {
-		t.Fatalf("expected gemini-3.1-pro-high to map to %q, got %q", domain.AntigravityGemini31ProAgentModel, got)
-	}
-	if got := mapping["gemini-3.1-pro-preview"]; got != domain.AntigravityGemini31ProAgentModel {
-		t.Fatalf("expected gemini-3.1-pro-preview to map to %q, got %q", domain.AntigravityGemini31ProAgentModel, got)
-	}
-}
-
-func TestAccountGetModelMapping_AntigravityPreservesGemini31ProOverrides(t *testing.T) {
-	t.Parallel()
-
-	account := &Account{
-		Platform: PlatformAntigravity,
-		Credentials: map[string]any{
-			"model_mapping": map[string]any{
-				domain.AntigravityGemini31ProAgentModel: domain.AntigravityGemini31ProAgentModel,
-				"gemini-3.1-pro-high":                   "custom-high",
-				"gemini-3.1-pro-preview":                "custom-preview",
-			},
-		},
-	}
-
-	mapping := account.GetModelMapping()
-
-	if got := mapping["gemini-3.1-pro-high"]; got != "custom-high" {
-		t.Fatalf("expected gemini-3.1-pro-high override to be preserved, got %q", got)
-	}
-	if got := mapping["gemini-3.1-pro-preview"]; got != "custom-preview" {
-		t.Fatalf("expected gemini-3.1-pro-preview override to be preserved, got %q", got)
-	}
-	if got := mapping["gemini-3.1-pro"]; got != domain.AntigravityGemini31ProAgentModel {
-		t.Fatalf("expected gemini-3.1-pro alias to default to %q, got %q", domain.AntigravityGemini31ProAgentModel, got)
-	}
-}
-
-func TestAccountGetModelMapping_AntigravityGemini31ProAliasesRespectWildcard(t *testing.T) {
-	t.Parallel()
-
-	account := &Account{
-		Platform: PlatformAntigravity,
-		Credentials: map[string]any{
-			"model_mapping": map[string]any{
-				domain.AntigravityGemini31ProAgentModel: domain.AntigravityGemini31ProAgentModel,
-				"gemini-3.1-*":                          "custom-wildcard",
-			},
-		},
-	}
-
-	mapping := account.GetModelMapping()
-
-	if got := mapping["gemini-3.1-pro"]; got != "" {
-		t.Fatalf("expected gemini-3.1-pro exact alias to stay unset when wildcard exists, got %q", got)
-	}
-	if got := mapping["gemini-3.1-pro-high"]; got != "" {
-		t.Fatalf("expected gemini-3.1-pro-high exact alias to stay unset when wildcard exists, got %q", got)
-	}
-	if got := mapping["gemini-3.1-pro-preview"]; got != "" {
-		t.Fatalf("expected gemini-3.1-pro-preview exact alias to stay unset when wildcard exists, got %q", got)
+	account.Credentials = map[string]any{"model_mapping": map[string]any{"gemini-pro-agent": "gemini-pro-agent", "gemini-3.1-pro-high": "gemini-4-argon-high"}}
+	requireMappedModel(t, account, "gemini-3.1-pro-high", "gemini-4-argon-high")
+	if got := mapAntigravityModel(account, "gemini-3.1-pro"); got != "" {
+		t.Fatalf("unexpected implicit alias: %s", got)
 	}
 }
 
@@ -605,11 +538,10 @@ func TestAccountGetModelMapping_AntigravityEnsuresGeminiDefaultPassthroughs(t *t
 	if mapping["gemini-3-flash"] != "gemini-3-flash" {
 		t.Fatalf("expected gemini-3-flash passthrough to be auto-filled, got: %q", mapping["gemini-3-flash"])
 	}
-	if mapping["gemini-3.1-pro-high"] != "gemini-3.1-pro-high" {
-		t.Fatalf("expected gemini-3.1-pro-high passthrough to be auto-filled, got: %q", mapping["gemini-3.1-pro-high"])
-	}
-	if mapping["gemini-3.1-pro-low"] != "gemini-3.1-pro-low" {
-		t.Fatalf("expected gemini-3.1-pro-low passthrough to be auto-filled, got: %q", mapping["gemini-3.1-pro-low"])
+	for _, id := range []string{"gemini-3.1-pro-high", "gemini-3.1-pro-low"} {
+		if _, ok := mapping[id]; ok {
+			t.Errorf("unexpected retired default passthrough %s", id)
+		}
 	}
 }
 

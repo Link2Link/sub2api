@@ -34,6 +34,7 @@
             :loading="modelStatsLoading"
             :show-source-toggle="false"
             :show-metric-toggle="true"
+            :show-tps="true"
             :enable-breakdown="false"
             :show-account-cost="false"
             :start-date="startDate"
@@ -264,6 +265,7 @@ const { t } = useI18n()
 const appStore = useAppStore()
 
 type DistributionMetric = 'tokens' | 'actual_cost'
+type ModelDistributionMetric = DistributionMetric | 'tps'
 type EndpointSource = 'inbound' | 'upstream' | 'path'
 
 const usageStats = ref<UsageStatsResponse | null>(null)
@@ -357,7 +359,7 @@ const startDate = ref(defaultRange.start)
 const endDate = ref(defaultRange.end)
 const granularity = ref<'day' | 'hour'>(getGranularityForRange(startDate.value, endDate.value))
 
-const modelDistributionMetric = ref<DistributionMetric>('tokens')
+const modelDistributionMetric = ref<ModelDistributionMetric>('tokens')
 const groupDistributionMetric = ref<DistributionMetric>('tokens')
 const endpointDistributionMetric = ref<DistributionMetric>('tokens')
 const endpointDistributionSource = ref<EndpointSource>('inbound')

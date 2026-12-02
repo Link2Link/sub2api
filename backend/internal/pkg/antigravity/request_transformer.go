@@ -103,12 +103,12 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 	useWebSearchRequest := hasWebSearchTool(claudeReq.Tools) && !hasClientFunctionTools(claudeReq.Tools)
 	requestType := "agent"
 	targetModel := mappedModel
-	if useWebSearchRequest {
+	if useWebSearchRequest && !IsGeminiNeonModel(mappedModel) {
 		requestType = "web_search"
-		if targetModel != webSearchFallbackModel {
-			targetModel = webSearchFallbackModel
-		}
+		targetModel = webSearchFallbackModel
 	}
+	// Neon keeps its selected tier on the agent route. buildTools still attaches
+	// googleSearch, as it does for a native Gemini generation request.
 
 	// 检测是否启用 thinking
 	isThinkingEnabled := claudeReq.Thinking != nil && (claudeReq.Thinking.Type == "enabled" || claudeReq.Thinking.Type == "adaptive")
@@ -869,6 +869,14 @@ func carbonThinkingConfig(req *ClaudeRequest, bareModel bool) *GeminiThinkingCon
 		return nil
 	}
 	return cfg
+}
+
+const GeminiNeonModel = "gemini-4-neon"
+
+// IsGeminiNeonModel recognizes the Neon family in an upstream model ID.
+func IsGeminiNeonModel(model string) bool {
+	id := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(model)), "models/")
+	return id == GeminiNeonModel || strings.HasPrefix(id, GeminiNeonModel+"-")
 }
 
 func geminiThinkingTier(model string) (base, tier string, tiered bool) {

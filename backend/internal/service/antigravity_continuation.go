@@ -104,7 +104,7 @@ func mergeAntigravityLegUsage(prior, current map[string]any) map[string]any {
 	}
 	if details, ok := prior["candidatesTokensDetails"].([]any); ok {
 		counts := map[string]int{}
-		var merged []any
+		var modalities []string
 		currentDetails, _ := current["candidatesTokensDetails"].([]any)
 		for _, list := range [][]any{details, currentDetails} {
 			for _, raw := range list {
@@ -112,13 +112,13 @@ func mergeAntigravityLegUsage(prior, current map[string]any) map[string]any {
 				modality, _ := item["modality"].(string)
 				count, _ := asInt(item["tokenCount"])
 				if _, ok := counts[modality]; !ok {
-					merged = append(merged, modality)
+					modalities = append(modalities, modality)
 				}
 				counts[modality] += count
 			}
 		}
-		for i, raw := range merged {
-			m := raw.(string)
+		merged := make([]any, len(modalities))
+		for i, m := range modalities {
 			merged[i] = map[string]any{"modality": m, "tokenCount": counts[m]}
 		}
 		out["candidatesTokensDetails"] = merged

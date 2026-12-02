@@ -2077,6 +2077,9 @@ export interface UsageStatsResponse {
   total_cost: number // 标准计费
   total_actual_cost: number // 实际扣除
   average_duration_ms: number
+  tps_sample_count?: number
+  avg_output_tps?: number | null
+  weighted_output_tps?: number | null
   models?: Record<string, number>
   endpoints?: EndpointStat[]
   upstream_endpoints?: EndpointStat[]
@@ -2108,6 +2111,9 @@ export interface ModelStat {
   cost: number // 标准计费
   actual_cost: number // 实际扣除
   account_cost?: number // 账号成本（仅管理员接口返回）
+  tps_sample_count?: number
+  avg_output_tps?: number | null
+  weighted_output_tps?: number | null
 }
 
 export interface EndpointStat {

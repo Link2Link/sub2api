@@ -351,7 +351,7 @@ func TestAntigravityGatewayService_ForwardGemini_ImageUsesDefaultMappingAndOAuth
 	writer := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(writer)
 	body := []byte(`{"contents":[{"role":"user","parts":[{"text":"draw a cat"}]}],"generationConfig":{"responseModalities":["TEXT","IMAGE"],"imageConfig":{"aspectRatio":"1:1"}}}`)
-	c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-3.1-flash-image:generateContent", bytes.NewReader(body))
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-flash-image:generateContent", bytes.NewReader(body))
 
 	upstream := &queuedHTTPUpstreamStub{
 		responses: []*http.Response{{
@@ -385,19 +385,19 @@ func TestAntigravityGatewayService_ForwardGemini_ImageUsesDefaultMappingAndOAuth
 		},
 	}
 
-	result, err := svc.ForwardGemini(context.Background(), c, account, "gemini-3.1-flash-image", "generateContent", true, body, false)
+	result, err := svc.ForwardGemini(context.Background(), c, account, "gemini-2.5-flash-image", "generateContent", true, body, false)
 
 	require.NoError(t, err)
 	require.NotNil(t, result)
-	require.Equal(t, "gemini-3.1-flash-image", result.Model)
-	require.Equal(t, "gemini-3.1-flash-image", result.UpstreamModel)
+	require.Equal(t, "gemini-2.5-flash-image", result.Model)
+	require.Equal(t, "gemini-2.5-flash-image", result.UpstreamModel)
 	require.Equal(t, 1, result.ImageCount)
 	require.Len(t, upstream.requestBodies, 1)
 
 	var wrapped map[string]any
 	require.NoError(t, json.Unmarshal(upstream.requestBodies[0], &wrapped))
 	require.Equal(t, "test-project", wrapped["project"])
-	require.Equal(t, "gemini-3.1-flash-image", wrapped["model"])
+	require.Equal(t, "gemini-2.5-flash-image", wrapped["model"])
 	request, ok := wrapped["request"].(map[string]any)
 	require.True(t, ok)
 	generationConfig, ok := request["generationConfig"].(map[string]any)

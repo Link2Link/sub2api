@@ -113,6 +113,7 @@ const DataTableStub = {
         <slot :name="'header-' + col.key" :column="col" />
       </template>
       <div v-for="row in data" :key="row.id">
+        <slot name="cell-today_cost" :value="row.today_cost" :row="row" />
         <slot name="cell-last_used_at" :value="row.last_used_at" :row="row" />
         <div :data-test="'actions-' + row.id"><slot name="cell-actions" :row="row" /></div>
       </div>
@@ -644,5 +645,53 @@ describe('admin UsersView', () => {
     expect(wrapper.get('[data-test="row-order"]').text()).toBe('refreshed-page-two@example.com')
     expect(wrapper.find('[data-test="bulk-edit-limits"]').exists()).toBe(false)
     expect(wrapper.get('[data-test="selected-keys"]').text()).toBe('')
+  })
+
+  it('shows today_cost column by default, renders today_actual_cost, and supports current-page sorting', async () => {
+    vi.useFakeTimers()
+    listUsers.mockResolvedValue({
+      items: [
+        createAdminUser({ id: 1, email: 'low@example.com' }),
+        createAdminUser({ id: 2, email: 'high@example.com' })
+      ],
+      total: 2,
+      page: 1,
+      page_size: 20,
+      pages: 1
+    })
+    getBatchUsersUsage.mockResolvedValue({
+      stats: {
+        1: { user_id: 1, today_actual_cost: 0.25, total_actual_cost: 5, by_platform: [] },
+        2: { user_id: 2, today_actual_cost: 3.5, total_actual_cost: 4, by_platform: [] }
+      }
+    })
+
+    const wrapper = mountBulkDeleteView()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(50)
+    await flushPromises()
+
+    const visibleColumns = wrapper.get('[data-test="columns"]').text().split(',')
+    expect(visibleColumns).toContain('today_cost')
+    expect(getBatchUsersUsage).toHaveBeenCalledWith([1, 2])
+    expect(wrapper.get('[data-test="today-cost-1"]').text()).toBe('$0.2500')
+    expect(wrapper.get('[data-test="today-cost-2"]').text()).toBe('$3.5000')
+    expect(wrapper.get('[data-test="row-order"]').text()).toBe('low@example.com,high@example.com')
+
+    // Click 1: desc
+    await wrapper.get('[data-test="usage-sort-today_cost"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="row-order"]').text()).toBe('high@example.com,low@example.com')
+
+    // Click 2: asc
+    await wrapper.get('[data-test="usage-sort-today_cost"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="row-order"]').text()).toBe('low@example.com,high@example.com')
+
+    // Click 3: off
+    await wrapper.get('[data-test="usage-sort-today_cost"]').trigger('click')
+    await flushPromises()
+    expect(localStorage.getItem('admin-users-usage-sort')).toBeNull()
+    wrapper.unmount()
   })
 })

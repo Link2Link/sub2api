@@ -770,6 +770,7 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 		args = append(args, *filters.EndTime)
 	}
 
+	tpsFilter := usageLogOutputTPSFilterExpr()
 	query := fmt.Sprintf(`
 		WITH scoped AS (
 			SELECT
@@ -782,7 +783,12 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 				total_cost,
 				actual_cost,
 				COALESCE(account_stats_cost, total_cost) * COALESCE(account_rate_multiplier, 1) AS account_cost,
-				duration_ms
+				duration_ms,
+				image_count,
+				image_output_tokens,
+				video_count,
+				billing_mode,
+				request_type
 			FROM usage_logs
 			%s
 		)
@@ -799,7 +805,10 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 			COALESCE(SUM(total_cost), 0) AS cost,
 			COALESCE(SUM(actual_cost), 0) AS actual_cost,
 			COALESCE(SUM(account_cost), 0) AS account_cost,
-			COALESCE(AVG(duration_ms), 0) AS avg_duration_ms
+			COALESCE(AVG(duration_ms), 0) AS avg_duration_ms,
+			COUNT(*) FILTER (WHERE %s) AS tps_sample_count,
+			AVG(output_tokens * 1000.0 / duration_ms) FILTER (WHERE %s) AS avg_output_tps,
+			SUM(output_tokens) FILTER (WHERE %s) * 1000.0 / NULLIF(SUM(duration_ms) FILTER (WHERE %s), 0) AS weighted_output_tps
 		FROM scoped
 		GROUP BY GROUPING SETS (
 			(),
@@ -807,7 +816,7 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 			(upstream_endpoint),
 			(inbound_endpoint, upstream_endpoint)
 		)
-	`, buildWhere(conditions))
+	`, buildWhere(conditions), tpsFilter, tpsFilter, tpsFilter, tpsFilter)
 
 	stats := &UsageStats{}
 	var totalAccountCost float64
@@ -823,6 +832,8 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 			inboundEndpoint, upstreamEndpoint                                    sql.NullString
 			requests, inputTokens, outputTokens, cacheCreationTokens, cacheReads int64
 			cost, actualCost, accountCost, averageDurationMs                     float64
+			tpsSampleCount                                                       int64
+			avgOutputTPS, weightedOutputTPS                                      sql.NullFloat64
 		)
 		if err := rows.Scan(
 			&inboundGrouped,
@@ -838,6 +849,9 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 			&actualCost,
 			&accountCost,
 			&averageDurationMs,
+			&tpsSampleCount,
+			&avgOutputTPS,
+			&weightedOutputTPS,
 		); err != nil {
 			return nil, err
 		}
@@ -856,6 +870,9 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 			stats.TotalActualCost = actualCost
 			totalAccountCost = accountCost
 			stats.AverageDurationMs = averageDurationMs
+			stats.TPSSampleCount = tpsSampleCount
+			stats.AvgOutputTPS = nullableFloat64Ptr(avgOutputTPS)
+			stats.WeightedOutputTPS = nullableFloat64Ptr(weightedOutputTPS)
 		case inboundGrouped == 0 && upstreamGrouped == 1:
 			stats.Endpoints = append(stats.Endpoints, EndpointStat{
 				Endpoint: inboundEndpoint.String, Requests: requests, TotalTokens: totalTokens,

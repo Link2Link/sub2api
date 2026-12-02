@@ -53,6 +53,7 @@ type antigravityCompatUpstreamCall struct {
 	proxyURL     string
 	accessToken  string
 	geminiBody   []byte
+	upstreamURL  string
 }
 
 // ForwardAsChatCompletions 使用 Antigravity 原生 OAuth 账号转发 Chat Completions 请求。
@@ -246,6 +247,7 @@ func (s *AntigravityGatewayService) forwardAntigravityCompat(
 	}
 
 	resp := result.resp
+	call.upstreamURL = result.upstreamURL
 	if resp.StatusCode == http.StatusBadRequest && strings.HasPrefix(call.billingModel, "gemini-") && s.settingService != nil && s.settingService.IsSignatureRectifierEnabled(ctx) {
 		detail := s.readUpstreamErrorBody(resp)
 		_ = resp.Body.Close()
@@ -259,12 +261,25 @@ func (s *AntigravityGatewayService) forwardAntigravityCompat(
 					return nil, patchErr
 				}
 				params.body = retryBody
-				appendOpsUpstreamError(c, OpsUpstreamErrorEvent{Platform: account.Platform, AccountID: account.ID, UpstreamStatusCode: 400, UpstreamRequestID: resp.Header.Get("x-request-id"), Kind: "signature_error", Message: "Antigravity rejected a history signature"})
+				appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+					ProxyID:            opsUpstreamProxyID(account),
+					ProxyName:          opsUpstreamProxyName(account),
+					Platform:           account.Platform,
+					AccountID:          account.ID,
+					AccountName:        account.Name,
+					UpstreamStatusCode: 400,
+					UpstreamRequestID:  resp.Header.Get("x-request-id"),
+					UpstreamURL:        call.upstreamURL,
+					Kind:               "signature_error",
+					Message:            "Antigravity rejected a history signature",
+					Detail:             s.getUpstreamErrorDetail(detail),
+				})
 				retry, retryErr := s.antigravityRetryLoop(params)
 				if retryErr != nil {
 					return nil, s.handleAntigravityCompatTransportError(c, retryErr)
 				}
 				resp = retry.resp
+				call.upstreamURL = retry.upstreamURL
 			}
 		}
 	}
@@ -557,6 +572,7 @@ func (s *AntigravityGatewayService) handleAntigravityCompatHTTPError(
 			AccountName:        account.Name,
 			UpstreamStatusCode: resp.StatusCode,
 			UpstreamRequestID:  resp.Header.Get("x-request-id"),
+			UpstreamURL:        call.upstreamURL,
 			Kind:               "failover",
 			Message:            message,
 			Detail:             s.getUpstreamErrorDetail(body),
@@ -575,7 +591,7 @@ func (s *AntigravityGatewayService) handleAntigravityCompatHTTPError(
 			ResponseHeaders: resp.Header.Clone(),
 		}
 	}
-	return s.writeMappedAntigravityCompatError(c, account, resp.StatusCode, resp.Header.Get("x-request-id"), body)
+	return s.writeMappedAntigravityCompatError(c, account, resp.StatusCode, resp.Header.Get("x-request-id"), call.upstreamURL, body)
 }
 
 func antigravityCredentialRejectedError(resp *http.Response, body []byte) *UpstreamFailoverError {
@@ -615,11 +631,13 @@ func (s *AntigravityGatewayService) writeMappedAntigravityCompatError(
 	account *Account,
 	upstreamStatus int,
 	upstreamRequestID string,
+	upstreamURL string,
 	body []byte,
 ) error {
 	MarkResponseCommitted(c)
 	message := sanitizeUpstreamErrorMessage(strings.TrimSpace(extractAntigravityErrorMessage(body)))
-	setOpsUpstreamError(c, upstreamStatus, message, s.getUpstreamErrorDetail(body))
+	detail := s.getUpstreamErrorDetail(body)
+	setOpsUpstreamError(c, upstreamStatus, message, detail)
 	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
 		ProxyID:            opsUpstreamProxyID(account),
 		ProxyName:          opsUpstreamProxyName(account),
@@ -628,8 +646,10 @@ func (s *AntigravityGatewayService) writeMappedAntigravityCompatError(
 		AccountName:        account.Name,
 		UpstreamStatusCode: upstreamStatus,
 		UpstreamRequestID:  upstreamRequestID,
+		UpstreamURL:        upstreamURL,
 		Kind:               "http_error",
 		Message:            message,
+		Detail:             detail,
 	})
 	c.JSON(mapUpstreamStatusCode(upstreamStatus), gin.H{
 		"error": gin.H{

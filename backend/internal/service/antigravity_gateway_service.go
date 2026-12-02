@@ -335,10 +335,19 @@ func (s *AntigravityGatewayService) getMappedModel(account *Account, requestedMo
 // 404 "Requested entity was not found." 拒绝，因此所有转发入口都必须经过这一步。
 // thinkingLevel 为空时按 high 兜底；调用方可按自身协议传入推导出的档位。
 func (s *AntigravityGatewayService) getMappedModelForThinkingLevel(account *Account, requestedModel string, thinkingLevel string) string {
-	if mapped, ok := resolveGeminiThinkingVariantForLevel(account, requestedModel, thinkingLevel); ok {
-		return mapped
+	mapped, ok := resolveGeminiThinkingVariantForLevel(account, requestedModel, thinkingLevel)
+	if !ok {
+		mapped = mapAntigravityModel(account, requestedModel)
 	}
-	return mapAntigravityModel(account, requestedModel)
+	// A tier-specific alias may point back at the bare Neon family. Keep the
+	// tier selected by its name, just as we do for an identity mapping.
+	if strings.TrimPrefix(strings.ToLower(strings.TrimSpace(mapped)), "models/") == antigravity.GeminiNeonModel {
+		requested := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(requestedModel)), "models/")
+		if antigravity.IsGeminiNeonModel(requested) && antigravityBuiltinTierModels[requested] {
+			return requested
+		}
+	}
+	return neonUpstreamModel(mapped, thinkingLevel)
 }
 
 func resolveAntigravityProjectID(account *Account) (string, error) {

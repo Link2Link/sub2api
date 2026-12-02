@@ -139,6 +139,7 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 		return nil, s.writeClaudeError(c, http.StatusBadGateway, "upstream_error", "Upstream request failed after retries")
 	}
 	resp := result.resp
+	upstreamURL := result.upstreamURL
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode >= 400 {
@@ -230,6 +231,9 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 					continue
 				}
 
+				if retryResult.upstreamURL != "" {
+					upstreamURL = retryResult.upstreamURL
+				}
 				retryResp := retryResult.resp
 				if retryResp.StatusCode < 400 {
 					_ = resp.Body.Close()
@@ -344,6 +348,9 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 							sessionHash:     "",
 						})
 						if retryErr == nil {
+							if retryResult.upstreamURL != "" {
+								upstreamURL = retryResult.upstreamURL
+							}
 							retryResp := retryResult.resp
 							if retryResp.StatusCode < 400 {
 								_ = resp.Body.Close()
@@ -437,6 +444,7 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 					AccountName:        account.Name,
 					UpstreamStatusCode: resp.StatusCode,
 					UpstreamRequestID:  resp.Header.Get("x-request-id"),
+					UpstreamURL:        upstreamURL,
 					Kind:               "failover",
 					Message:            upstreamMsg,
 					Detail:             upstreamDetail,
@@ -444,7 +452,7 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 				return nil, &UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseBody: respBody}
 			}
 
-			return nil, s.writeMappedClaudeError(c, account, resp.StatusCode, resp.Header.Get("x-request-id"), respBody)
+			return nil, s.writeMappedClaudeErrorWithURL(c, account, resp.StatusCode, resp.Header.Get("x-request-id"), upstreamURL, respBody)
 		}
 	}
 

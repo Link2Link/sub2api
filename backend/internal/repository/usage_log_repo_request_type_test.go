@@ -524,6 +524,7 @@ func TestUsageLogRepositoryUsageAggregatesFilterNativeCompactionV2(t *testing.T)
 				"inbound_grouped", "upstream_grouped", "inbound_endpoint", "upstream_endpoint",
 				"requests", "input_tokens", "output_tokens", "cache_creation_tokens", "cache_read_tokens",
 				"cost", "actual_cost", "account_cost", "avg_duration_ms",
+				"tps_sample_count", "avg_output_tps", "weighted_output_tps",
 			}))
 
 		_, err := repo.GetStatsWithFilters(context.Background(), filters)
@@ -551,6 +552,7 @@ func TestUsageLogRepositoryUsageAggregatesFilterNativeCompactionV2(t *testing.T)
 			WillReturnRows(sqlmock.NewRows([]string{
 				"model", "requests", "input_tokens", "output_tokens", "cache_creation_tokens",
 				"cache_read_tokens", "total_tokens", "cost", "actual_cost", "account_cost",
+				"tps_sample_count", "avg_output_tps", "weighted_output_tps",
 			}))
 
 		_, err := repo.GetModelStatsWithUsageFiltersBySource(context.Background(), start, end, filters, usagestats.ModelSourceRequested)
@@ -588,7 +590,7 @@ func TestUsageLogRepositoryGetModelStatsWithFiltersRequestTypePriority(t *testin
 
 	mock.ExpectQuery("AND \\(request_type = \\$3 OR \\(request_type = 0 AND openai_ws_mode = TRUE\\)\\)").
 		WithArgs(start, end, requestType).
-		WillReturnRows(sqlmock.NewRows([]string{"model", "requests", "input_tokens", "output_tokens", "cache_creation_tokens", "cache_read_tokens", "total_tokens", "cost", "actual_cost", "account_cost"}))
+		WillReturnRows(sqlmock.NewRows([]string{"model", "requests", "input_tokens", "output_tokens", "cache_creation_tokens", "cache_read_tokens", "total_tokens", "cost", "actual_cost", "account_cost", "tps_sample_count", "avg_output_tps", "weighted_output_tps"}))
 
 	stats, err := repo.GetModelStatsWithFilters(context.Background(), start, end, 0, 0, 0, 0, &requestType, &stream, nil)
 	require.NoError(t, err)
@@ -609,12 +611,18 @@ func TestUsageLogRepositoryGetUserModelStatsUsesRequestedModel(t *testing.T) {
 			"model", "requests", "input_tokens", "output_tokens",
 			"cache_creation_tokens", "cache_read_tokens", "total_tokens",
 			"cost", "actual_cost", "account_cost",
-		}).AddRow("gpt-5.5", int64(2), int64(10), int64(20), int64(0), int64(0), int64(30), 0.1, 0.08, 0.07))
+			"tps_sample_count", "avg_output_tps", "weighted_output_tps",
+		}).AddRow("gpt-5.5", int64(2), int64(10), int64(20), int64(0), int64(0), int64(30), 0.1, 0.08, 0.07, int64(2), 42.5, 40.0))
 
 	stats, err := repo.GetUserModelStats(context.Background(), 7, start, end)
 	require.NoError(t, err)
 	require.Len(t, stats, 1)
 	require.Equal(t, "gpt-5.5", stats[0].Model)
+	require.Equal(t, int64(2), stats[0].TPSSampleCount)
+	require.NotNil(t, stats[0].AvgOutputTPS)
+	require.Equal(t, 42.5, *stats[0].AvgOutputTPS)
+	require.NotNil(t, stats[0].WeightedOutputTPS)
+	require.Equal(t, 40.0, *stats[0].WeightedOutputTPS)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -643,15 +651,23 @@ func TestUsageLogRepositoryGetStatsWithFiltersRequestedModelSource(t *testing.T)
 			"actual_cost",
 			"account_cost",
 			"avg_duration_ms",
+			"tps_sample_count",
+			"avg_output_tps",
+			"weighted_output_tps",
 		}).
-			AddRow(1, 1, nil, nil, int64(1), int64(2), int64(3), int64(1), int64(3), 1.2, 1.0, 1.2, 20.0).
-			AddRow(0, 1, "/v1/responses", nil, int64(1), int64(2), int64(3), int64(1), int64(3), 1.2, 1.0, 1.2, 20.0).
-			AddRow(1, 0, nil, "/v1/responses", int64(1), int64(2), int64(3), int64(1), int64(3), 1.2, 1.0, 1.2, 20.0).
-			AddRow(0, 0, "/v1/responses", "/v1/responses", int64(1), int64(2), int64(3), int64(1), int64(3), 1.2, 1.0, 1.2, 20.0))
+			AddRow(1, 1, nil, nil, int64(1), int64(2), int64(3), int64(1), int64(3), 1.2, 1.0, 1.2, 20.0, int64(1), 50.0, 48.0).
+			AddRow(0, 1, "/v1/responses", nil, int64(1), int64(2), int64(3), int64(1), int64(3), 1.2, 1.0, 1.2, 20.0, int64(1), 50.0, 48.0).
+			AddRow(1, 0, nil, "/v1/responses", int64(1), int64(2), int64(3), int64(1), int64(3), 1.2, 1.0, 1.2, 20.0, int64(1), 50.0, 48.0).
+			AddRow(0, 0, "/v1/responses", "/v1/responses", int64(1), int64(2), int64(3), int64(1), int64(3), 1.2, 1.0, 1.2, 20.0, int64(1), 50.0, 48.0))
 
 	stats, err := repo.GetStatsWithFilters(context.Background(), filters)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), stats.TotalRequests)
+	require.Equal(t, int64(1), stats.TPSSampleCount)
+	require.NotNil(t, stats.AvgOutputTPS)
+	require.Equal(t, 50.0, *stats.AvgOutputTPS)
+	require.NotNil(t, stats.WeightedOutputTPS)
+	require.Equal(t, 48.0, *stats.WeightedOutputTPS)
 	require.Equal(t, "/v1/responses", stats.Endpoints[0].Endpoint)
 	require.Equal(t, "/v1/responses -> /v1/responses", stats.EndpointPaths[0].Endpoint)
 	require.NoError(t, mock.ExpectationsWereMet())
@@ -684,7 +700,10 @@ func TestUsageLogRepositoryGetStatsWithFiltersRequestTypePriority(t *testing.T) 
 			"actual_cost",
 			"account_cost",
 			"avg_duration_ms",
-		}).AddRow(1, 1, nil, nil, int64(1), int64(2), int64(3), int64(1), int64(3), 1.2, 1.0, 1.2, 20.0))
+			"tps_sample_count",
+			"avg_output_tps",
+			"weighted_output_tps",
+		}).AddRow(1, 1, nil, nil, int64(1), int64(2), int64(3), int64(1), int64(3), 1.2, 1.0, 1.2, 20.0, int64(0), nil, nil))
 
 	stats, err := repo.GetStatsWithFilters(context.Background(), filters)
 	require.NoError(t, err)
@@ -692,6 +711,9 @@ func TestUsageLogRepositoryGetStatsWithFiltersRequestTypePriority(t *testing.T) 
 	require.Equal(t, int64(9), stats.TotalTokens)
 	require.NotNil(t, stats.TotalAccountCost, "TotalAccountCost should always be returned")
 	require.Equal(t, 1.2, *stats.TotalAccountCost)
+	require.Equal(t, int64(0), stats.TPSSampleCount)
+	require.Nil(t, stats.AvgOutputTPS)
+	require.Nil(t, stats.WeightedOutputTPS)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -708,9 +730,10 @@ func TestUsageLogRepositoryGetModelStatsAccountCostColumn(t *testing.T) {
 			"model", "requests", "input_tokens", "output_tokens",
 			"cache_creation_tokens", "cache_read_tokens", "total_tokens",
 			"cost", "actual_cost", "account_cost",
+			"tps_sample_count", "avg_output_tps", "weighted_output_tps",
 		}).
-			AddRow("claude-opus-4-6", int64(10), int64(100), int64(200), int64(5), int64(3), int64(308), 2.5, 2.0, 1.8).
-			AddRow("claude-sonnet-4-6", int64(5), int64(50), int64(100), int64(0), int64(0), int64(150), 1.0, 0.8, 0.7))
+			AddRow("claude-opus-4-6", int64(10), int64(100), int64(200), int64(5), int64(3), int64(308), 2.5, 2.0, 1.8, int64(8), 55.2, 51.4).
+			AddRow("claude-sonnet-4-6", int64(5), int64(50), int64(100), int64(0), int64(0), int64(150), 1.0, 0.8, 0.7, int64(0), nil, nil))
 
 	results, err := repo.GetModelStatsWithFilters(context.Background(), start, end, 0, 0, 0, 0, nil, nil, nil)
 	require.NoError(t, err)
@@ -719,8 +742,16 @@ func TestUsageLogRepositoryGetModelStatsAccountCostColumn(t *testing.T) {
 	require.Equal(t, 2.5, results[0].Cost)
 	require.Equal(t, 2.0, results[0].ActualCost)
 	require.Equal(t, 1.8, results[0].AccountCost)
+	require.Equal(t, int64(8), results[0].TPSSampleCount)
+	require.NotNil(t, results[0].AvgOutputTPS)
+	require.Equal(t, 55.2, *results[0].AvgOutputTPS)
+	require.NotNil(t, results[0].WeightedOutputTPS)
+	require.Equal(t, 51.4, *results[0].WeightedOutputTPS)
 	require.Equal(t, "claude-sonnet-4-6", results[1].Model)
 	require.Equal(t, 0.7, results[1].AccountCost)
+	require.Equal(t, int64(0), results[1].TPSSampleCount)
+	require.Nil(t, results[1].AvgOutputTPS)
+	require.Nil(t, results[1].WeightedOutputTPS)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -738,7 +769,8 @@ func TestUsageLogRepositoryGetModelStatsWithUsageFiltersAppliesRequestedModelFil
 			"model", "requests", "input_tokens", "output_tokens",
 			"cache_creation_tokens", "cache_read_tokens", "total_tokens",
 			"cost", "actual_cost", "account_cost",
-		}).AddRow("gpt-5", int64(1), int64(10), int64(20), int64(0), int64(0), int64(30), 0.1, 0.08, 0.07))
+			"tps_sample_count", "avg_output_tps", "weighted_output_tps",
+		}).AddRow("gpt-5", int64(1), int64(10), int64(20), int64(0), int64(0), int64(30), 0.1, 0.08, 0.07, int64(1), 60.0, 60.0))
 
 	results, err := repo.GetModelStatsWithUsageFiltersBySource(context.Background(), start, end, filters, usagestats.ModelSourceRequested)
 	require.NoError(t, err)
@@ -810,7 +842,8 @@ func TestUsageLogRepositoryGetStatsWithFiltersAlwaysReturnsAccountCost(t *testin
 			"inbound_grouped", "upstream_grouped", "inbound_endpoint", "upstream_endpoint",
 			"requests", "input_tokens", "output_tokens", "cache_creation_tokens", "cache_read_tokens",
 			"cost", "actual_cost", "account_cost", "avg_duration_ms",
-		}).AddRow(1, 1, nil, nil, int64(50), int64(1000), int64(2000), int64(60), int64(40), 15.0, 12.5, 11.0, 100.0))
+			"tps_sample_count", "avg_output_tps", "weighted_output_tps",
+		}).AddRow(1, 1, nil, nil, int64(50), int64(1000), int64(2000), int64(60), int64(40), 15.0, 12.5, 11.0, 100.0, int64(40), 52.3, 49.8))
 
 	stats, err := repo.GetStatsWithFilters(context.Background(), filters)
 	require.NoError(t, err)
@@ -1202,7 +1235,8 @@ func TestUsageLogRepositoryGetModelStatsAccountFilterKeepsActualCost(t *testing.
 			"model", "requests", "input_tokens", "output_tokens",
 			"cache_creation_tokens", "cache_read_tokens", "total_tokens",
 			"cost", "actual_cost", "account_cost",
-		}).AddRow("gemini-4-argon", int64(3), int64(10), int64(20), int64(0), int64(0), int64(30), 6.0, 2.4, 0.9))
+			"tps_sample_count", "avg_output_tps", "weighted_output_tps",
+		}).AddRow("gemini-4-argon", int64(3), int64(10), int64(20), int64(0), int64(0), int64(30), 6.0, 2.4, 0.9, int64(3), 38.5, 36.2))
 
 	results, err := repo.GetModelStatsWithUsageFiltersBySource(context.Background(), start, end, usagestats.UsageLogFilters{AccountID: accountID}, usagestats.ModelSourceRequested)
 	require.NoError(t, err)
@@ -1230,5 +1264,41 @@ func TestUsageLogRepositoryGetEndpointStatsAccountFilterKeepsActualCost(t *testi
 	require.Len(t, results, 1)
 	require.Equal(t, 2.4, results[0].ActualCost)
 	require.Equal(t, 0.9, results[0].AccountCost)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestUsageLogRepositoryGetModelStatsOutputTPSFilterSQL(t *testing.T) {
+	db, mock := newSQLMock(t)
+	repo := &usageLogRepository{sql: db}
+
+	start := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := start.Add(24 * time.Hour)
+
+	mock.ExpectQuery(
+		"(?s)COUNT\\(\\*\\) FILTER \\(WHERE output_tokens > 0 AND duration_ms > 0 AND image_count = 0 AND image_output_tokens = 0 AND COALESCE\\(video_count, 0\\) = 0 AND COALESCE\\(billing_mode, ''\\) <> 'image' AND request_type IN \\(1, 2, 3, 4\\)\\) as tps_sample_count,.*" +
+			"AVG\\(output_tokens \\* 1000\\.0 / duration_ms\\) FILTER \\(WHERE .*\\) as avg_output_tps,.*" +
+			"SUM\\(output_tokens\\) FILTER \\(WHERE .*\\) \\* 1000\\.0 / NULLIF\\(SUM\\(duration_ms\\) FILTER \\(WHERE .*\\), 0\\) as weighted_output_tps",
+	).
+		WithArgs(start, end).
+		WillReturnRows(sqlmock.NewRows([]string{
+			"model", "requests", "input_tokens", "output_tokens",
+			"cache_creation_tokens", "cache_read_tokens", "total_tokens",
+			"cost", "actual_cost", "account_cost",
+			"tps_sample_count", "avg_output_tps", "weighted_output_tps",
+		}).
+			AddRow("claude-sonnet-4-5", int64(5), int64(500), int64(1000), int64(0), int64(0), int64(1500), 1.0, 0.8, 0.5, int64(4), 62.5, 58.3).
+			AddRow("gpt-image-1", int64(2), int64(100), int64(0), int64(0), int64(0), int64(100), 0.4, 0.4, 0.2, int64(0), nil, nil))
+
+	results, err := repo.GetModelStatsWithFilters(context.Background(), start, end, 0, 0, 0, 0, nil, nil, nil)
+	require.NoError(t, err)
+	require.Len(t, results, 2)
+	require.Equal(t, int64(4), results[0].TPSSampleCount)
+	require.NotNil(t, results[0].AvgOutputTPS)
+	require.InDelta(t, 62.5, *results[0].AvgOutputTPS, 1e-9)
+	require.NotNil(t, results[0].WeightedOutputTPS)
+	require.InDelta(t, 58.3, *results[0].WeightedOutputTPS, 1e-9)
+	require.Equal(t, int64(0), results[1].TPSSampleCount)
+	require.Nil(t, results[1].AvgOutputTPS)
+	require.Nil(t, results[1].WeightedOutputTPS)
 	require.NoError(t, mock.ExpectationsWereMet())
 }

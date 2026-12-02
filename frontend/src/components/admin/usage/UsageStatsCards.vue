@@ -81,7 +81,18 @@
       <div class="rounded-lg bg-purple-100 p-2 dark:bg-purple-900/30 text-purple-600">
         <Icon name="clock" size="md" />
       </div>
-      <div><p class="text-xs font-medium text-gray-500">{{ t('usage.avgDuration') }}</p><p class="text-xl font-bold">{{ formatDuration(stats?.average_duration_ms || 0) }}</p></div>
+      <div class="min-w-0 flex-1">
+        <p class="text-xs font-medium text-gray-500">{{ t('usage.avgDuration') }}</p>
+        <p class="text-xl font-bold">{{ formatDuration(stats?.average_duration_ms || 0) }}</p>
+        <p
+          v-if="primaryOutputTps != null"
+          data-testid="stats-output-tps"
+          class="text-xs text-gray-500 dark:text-gray-400 tabular-nums"
+          :title="outputTpsTooltip"
+        >
+          {{ t('usage.outputTps') }}: <span class="font-medium text-sky-600 dark:text-sky-400">{{ primaryOutputTps.toFixed(1) }} tok/s</span>
+        </p>
+      </div>
     </div>
   </div>
 </template>
@@ -111,6 +122,25 @@ const totalAccountCost = computed(() => {
 })
 const showAccountCost = computed(() => props.showAccountCost)
 const strikeStandardCost = computed(() => props.strikeStandardCost)
+
+const primaryOutputTps = computed<number | null>(() => {
+  const candidate = props.stats?.weighted_output_tps ?? props.stats?.avg_output_tps
+  if (candidate == null) return null
+  const num = Number(candidate)
+  return Number.isFinite(num) && num > 0 ? num : null
+})
+
+const outputTpsTooltip = computed(() => {
+  if (primaryOutputTps.value == null) return ''
+  const avg = props.stats?.avg_output_tps != null && Number.isFinite(Number(props.stats.avg_output_tps))
+    ? Number(props.stats.avg_output_tps).toFixed(1)
+    : '—'
+  return t('usage.tpsTooltipSummary', {
+    weighted: primaryOutputTps.value.toFixed(1),
+    avg,
+    samples: (props.stats?.tps_sample_count ?? 0).toLocaleString(),
+  })
+})
 
 const formatDuration = (ms: number) =>
   ms < 1000 ? `${ms.toFixed(0)}ms` : `${(ms / 1000).toFixed(2)}s`

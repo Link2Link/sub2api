@@ -1250,7 +1250,7 @@ func TestAntigravityCompatPreContentKeepalive(t *testing.T) {
 		writes := make(chan struct{}, 1)
 		c.Writer = &antigravityCompatNotifyingWriter{ResponseWriter: c.Writer, wrote: writes}
 		reader, writer := io.Pipe()
-		defer reader.Close()
+		defer func() { _ = reader.Close() }()
 		resp := &http.Response{StatusCode: 200, Body: reader}
 		done := make(chan error, 1)
 		go func() {

@@ -21,6 +21,9 @@ export interface AdminUsageStatsResponse {
   total_actual_cost: number
   total_account_cost: number
   average_duration_ms: number
+  tps_sample_count?: number
+  avg_output_tps?: number | null
+  weighted_output_tps?: number | null
   endpoints?: EndpointStat[]
   upstream_endpoints?: EndpointStat[]
   endpoint_paths?: EndpointStat[]

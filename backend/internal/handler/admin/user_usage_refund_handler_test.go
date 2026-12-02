@@ -116,7 +116,8 @@ func TestUsageRefundHandler_PreviewThenApplyRoundTripsRangeEnd(t *testing.T) {
 	require.Equal(t, int64(42), *cmd.OperatorUserID)
 
 	body := decodeUsageRefundBody(t, rec)
-	data := body["data"].(map[string]any)
+	data, ok := body["data"].(map[string]any)
+	require.True(t, ok)
 	require.InDelta(t, 0.75, data["refund_amount"], 1e-9)
 	require.InDelta(t, 4, data["request_count"], 1e-9)
 	// 执行响应同样不含前后余额

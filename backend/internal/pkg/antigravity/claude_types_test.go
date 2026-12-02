@@ -2,15 +2,19 @@ package antigravity
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
-func TestDefaultModels_ContainsNewAndLegacyImageModels(t *testing.T) {
+func TestDefaultModels_ContainsSupportedModels(t *testing.T) {
 	t.Parallel()
 
 	models := DefaultModels()
 	byID := make(map[string]ClaudeModel, len(models))
 	for _, m := range models {
+		if strings.HasPrefix(m.ID, "gemini-3.1-") || m.ID == "gemini-3-pro-image" {
+			t.Fatalf("retired model %s exposed by default", m.ID)
+		}
 		byID[m.ID] = m
 	}
 
@@ -22,9 +26,6 @@ func TestDefaultModels_ContainsNewAndLegacyImageModels(t *testing.T) {
 		"claude-opus-4-6-thinking",
 		"gemini-2.5-flash-image",
 		"gemini-2.5-flash-image-preview",
-		"gemini-3.1-flash-image",
-		"gemini-3.1-flash-image-preview",
-		"gemini-3-pro-image", // legacy compatibility
 		"gemini-3.6-flash",
 		"gemini-3.6-flash-high",
 		"gemini-3.6-flash-low",

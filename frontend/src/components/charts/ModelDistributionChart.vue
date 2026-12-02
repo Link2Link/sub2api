@@ -66,6 +66,18 @@
           >
             {{ t('admin.dashboard.metricActualCost') }}
           </button>
+          <button
+            v-if="showTps"
+            type="button"
+            data-testid="metric-toggle-tps"
+            class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors"
+            :class="metric === 'tps'
+              ? 'bg-white text-gray-900 shadow-sm dark:bg-dark-700 dark:text-white'
+              : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'"
+            @click="emit('update:metric', 'tps')"
+          >
+            {{ t('admin.dashboard.metricTps') }}
+          </button>
         </div>
         <div v-if="enableRankingView" class="inline-flex rounded-lg bg-gray-100 p-1 dark:bg-dark-800">
           <button
@@ -100,10 +112,23 @@
       <LoadingSpinner />
     </div>
     <div
-      v-else-if="activeView === 'model_distribution' && displayModelStats.length > 0 && chartData"
+      v-else-if="activeView === 'model_distribution' && displayModelStats.length > 0 && (isTpsMetric || chartData)"
       class="flex flex-col items-center gap-4 sm:flex-row sm:gap-6"
     >
-      <div class="h-48 w-48 shrink-0">
+      <div
+        v-if="isTpsMetric"
+        class="h-48 w-full shrink-0 sm:w-56"
+      >
+        <Bar v-if="tpsBarChartData" :data="tpsBarChartData" :options="tpsBarOptions" />
+        <div
+          v-else
+          data-testid="tps-empty-chart"
+          class="flex h-full items-center justify-center rounded-lg border border-dashed border-gray-200 px-3 text-center text-xs text-gray-500 dark:border-dark-700 dark:text-gray-400"
+        >
+          {{ t('admin.dashboard.noTpsDataAvailable') }}
+        </div>
+      </div>
+      <div v-else-if="chartData" class="h-48 w-48 shrink-0">
         <Doughnut :data="chartData" :options="doughnutOptions" />
       </div>
       <div class="max-h-48 w-full min-w-0 flex-1 overflow-auto">
@@ -113,6 +138,13 @@
               <th class="pb-2 text-left">{{ t('admin.dashboard.model') }}</th>
               <th class="pb-2 text-right">{{ t('admin.dashboard.requests') }}</th>
               <th class="pb-2 text-right">{{ t('admin.dashboard.tokens') }}</th>
+              <th
+                v-if="showTps"
+                class="pb-2 text-right"
+                :title="t('usage.tpsHeaderHint')"
+              >
+                {{ t('admin.dashboard.tps') }}
+              </th>
               <th class="pb-2 text-right">{{ t('admin.dashboard.actual') }}</th>
               <th v-if="showAccountCost" class="pb-2 text-right">{{ t('admin.dashboard.accountCost') }}</th>
               <th class="pb-2 text-right">{{ t('admin.dashboard.standard') }}</th>
@@ -136,19 +168,28 @@
                     {{ model.model }}
                   </span>
                 </td>
-                <td class="py-1.5 text-right text-gray-600 dark:text-gray-400">
+                <td class="py-1.5 text-right tabular-nums text-gray-600 dark:text-gray-400">
                   {{ formatNumber(model.requests) }}
                 </td>
-                <td class="py-1.5 text-right text-gray-600 dark:text-gray-400">
+                <td class="py-1.5 text-right tabular-nums text-gray-600 dark:text-gray-400">
                   {{ formatTokens(model.total_tokens) }}
                 </td>
-                <td class="py-1.5 text-right text-green-600 dark:text-green-400">
+                <td
+                  v-if="showTps"
+                  data-testid="model-tps-cell"
+                  class="whitespace-nowrap py-1.5 text-right tabular-nums"
+                  :class="hasValidTps(model) ? 'font-medium text-sky-600 dark:text-sky-400' : 'text-gray-400 dark:text-gray-500'"
+                  :title="formatTpsTooltip(model)"
+                >
+                  {{ formatTpsValue(model) }}
+                </td>
+                <td class="py-1.5 text-right tabular-nums text-green-600 dark:text-green-400">
                   ${{ formatCost(model.actual_cost) }}
                 </td>
-                <td v-if="showAccountCost" class="py-1.5 text-right text-orange-500 dark:text-orange-400">
+                <td v-if="showAccountCost" class="py-1.5 text-right tabular-nums text-orange-500 dark:text-orange-400">
                   ${{ formatCost(model.account_cost) }}
                 </td>
-                <td class="py-1.5 text-right text-gray-400 dark:text-gray-500">
+                <td class="py-1.5 text-right tabular-nums text-gray-400 dark:text-gray-500">
                   ${{ formatCost(model.cost) }}
                 </td>
               </tr>
@@ -245,18 +286,18 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Chart as ChartJS, ArcElement, Tooltip, Legend } from 'chart.js'
-import { Doughnut } from 'vue-chartjs'
+import { Chart as ChartJS, ArcElement, BarElement, CategoryScale, LinearScale, Tooltip, Legend } from 'chart.js'
+import { Bar, Doughnut } from 'vue-chartjs'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import UserBreakdownSubTable from './UserBreakdownSubTable.vue'
 import type { ModelStat, UserSpendingRankingItem, UserBreakdownItem } from '@/types'
 import { getUserBreakdown } from '@/api/admin/dashboard'
 
-ChartJS.register(ArcElement, Tooltip, Legend)
+ChartJS.register(ArcElement, BarElement, CategoryScale, LinearScale, Tooltip, Legend)
 
 const { t } = useI18n()
 
-type DistributionMetric = 'tokens' | 'actual_cost'
+type DistributionMetric = 'tokens' | 'actual_cost' | 'tps'
 type ModelSource = 'requested' | 'upstream' | 'mapping'
 type RankingDisplayItem = UserSpendingRankingItem & { isOther?: boolean }
 const props = withDefaults(defineProps<{
@@ -273,6 +314,7 @@ const props = withDefaults(defineProps<{
   metric?: DistributionMetric
   showSourceToggle?: boolean
   showMetricToggle?: boolean
+  showTps?: boolean
   enableBreakdown?: boolean
   showAccountCost?: boolean
   rankingLoading?: boolean
@@ -293,6 +335,7 @@ const props = withDefaults(defineProps<{
   metric: 'tokens',
   showSourceToggle: false,
   showMetricToggle: false,
+  showTps: false,
   enableBreakdown: true,
   showAccountCost: true,
   rankingLoading: false,
@@ -336,7 +379,9 @@ const emit = defineEmits<{
 
 const enableRankingView = computed(() => props.enableRankingView)
 const showAccountCost = computed(() => props.showAccountCost)
-const distributionColspan = computed(() => showAccountCost.value ? 6 : 5)
+const showTps = computed(() => props.showTps)
+const isTpsMetric = computed(() => props.showTps && props.metric === 'tps')
+const distributionColspan = computed(() => 5 + (showAccountCost.value ? 1 : 0) + (showTps.value ? 1 : 0))
 const activeView = ref<'model_distribution' | 'spending_ranking'>('model_distribution')
 
 const chartColors = [
@@ -354,6 +399,15 @@ const chartColors = [
   '#a855f7'
 ]
 
+const resolvePrimaryTps = (model: ModelStat): number | null => {
+  const candidate = model.weighted_output_tps ?? model.avg_output_tps
+  if (candidate == null) return null
+  const num = Number(candidate)
+  return Number.isFinite(num) && num > 0 ? num : null
+}
+
+const hasValidTps = (model: ModelStat): boolean => resolvePrimaryTps(model) !== null
+
 const displayModelStats = computed(() => {
   const sourceStats = props.source === 'upstream'
     ? props.upstreamModelStats
@@ -362,22 +416,118 @@ const displayModelStats = computed(() => {
       : props.modelStats
   if (!sourceStats?.length) return []
 
+  if (isTpsMetric.value) {
+    return [...sourceStats].sort((a, b) => {
+      const aTps = resolvePrimaryTps(a)
+      const bTps = resolvePrimaryTps(b)
+      if (aTps === null && bTps === null) {
+        return toFiniteNumber(b.total_tokens) - toFiniteNumber(a.total_tokens)
+      }
+      if (aTps === null) return 1
+      if (bTps === null) return -1
+      return bTps - aTps
+    })
+  }
+
   const metricKey = props.metric === 'actual_cost' ? 'actual_cost' : 'total_tokens'
   return [...sourceStats].sort((a, b) => toFiniteNumber(b[metricKey]) - toFiniteNumber(a[metricKey]))
 })
 
 const chartData = computed(() => {
-  if (!displayModelStats.value.length) return null
+  if (!displayModelStats.value.length || isTpsMetric.value) return null
 
   return {
     labels: displayModelStats.value.map((m) => m.model),
     datasets: [
       {
         data: displayModelStats.value.map((m) => toFiniteNumber(props.metric === 'actual_cost' ? m.actual_cost : m.total_tokens)),
-        backgroundColor: chartColors.slice(0, displayModelStats.value.length),
+        backgroundColor: displayModelStats.value.map((_, idx) => chartColors[idx % chartColors.length]),
         borderWidth: 0
       }
     ]
+  }
+})
+
+const tpsChartModels = computed(() =>
+  displayModelStats.value.filter((m) => hasValidTps(m)).slice(0, 8)
+)
+
+const tpsBarChartData = computed(() => {
+  if (!isTpsMetric.value || !tpsChartModels.value.length) return null
+
+  return {
+    labels: tpsChartModels.value.map((m) => m.model),
+    datasets: [
+      {
+        data: tpsChartModels.value.map((m) => resolvePrimaryTps(m) ?? 0),
+        backgroundColor: tpsChartModels.value.map((_, idx) => chartColors[idx % chartColors.length]),
+        borderRadius: 4,
+        barThickness: 14,
+      }
+    ]
+  }
+})
+
+const truncateModelLabel = (label: string, maxLen = 14): string =>
+  label.length > maxLen ? `${label.slice(0, maxLen - 1)}…` : label
+
+const tpsBarOptions = computed(() => {
+  const isDark = typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
+  const tickColor = isDark ? '#9ca3af' : '#6b7280'
+  const gridColor = isDark ? 'rgba(75, 85, 99, 0.25)' : 'rgba(229, 231, 235, 0.7)'
+
+  return {
+    responsive: true,
+    maintainAspectRatio: false,
+    indexAxis: 'y' as const,
+    plugins: {
+      legend: {
+        display: false
+      },
+      tooltip: {
+        callbacks: {
+          title: (items: any[]) => {
+            const idx = items?.[0]?.dataIndex ?? 0
+            return tpsChartModels.value[idx]?.model ?? ''
+          },
+          label: (context: any) => {
+            const item = tpsChartModels.value[context.dataIndex]
+            if (!item) return `${toFiniteNumber(context.raw).toFixed(1)} tok/s`
+            const weighted = resolvePrimaryTps(item)
+            const lines = [`${t('usage.weightedTps')}: ${weighted != null ? `${weighted.toFixed(1)} tok/s` : '—'}`]
+            if (item.avg_output_tps != null && Number.isFinite(Number(item.avg_output_tps))) {
+              lines.push(`${t('usage.avgTps')}: ${Number(item.avg_output_tps).toFixed(1)} tok/s`)
+            }
+            if (item.tps_sample_count != null) {
+              lines.push(`${t('usage.tpsSamples')}: ${formatNumber(item.tps_sample_count)}`)
+            }
+            return lines
+          }
+        }
+      }
+    },
+    scales: {
+      x: {
+        beginAtZero: true,
+        grid: { color: gridColor },
+        ticks: {
+          color: tickColor,
+          font: { size: 10 },
+          maxTicksLimit: 4,
+        }
+      },
+      y: {
+        grid: { display: false },
+        ticks: {
+          color: tickColor,
+          font: { size: 10 },
+          callback: (_value: any, index: number) => {
+            const name = tpsChartModels.value[index]?.model ?? ''
+            return truncateModelLabel(name)
+          }
+        }
+      }
+    }
   }
 })
 
@@ -521,5 +671,23 @@ const formatCost = (value: number | null | undefined): string => {
     return safeValue.toFixed(3)
   }
   return safeValue.toFixed(4)
+}
+
+const formatTpsValue = (model: ModelStat): string => {
+  const value = resolvePrimaryTps(model)
+  return value === null ? '—' : value.toFixed(1)
+}
+
+const formatTpsTooltip = (model: ModelStat): string => {
+  const weighted = resolvePrimaryTps(model)
+  if (weighted === null) return t('admin.dashboard.noTpsDataAvailable')
+  const avg = model.avg_output_tps != null && Number.isFinite(Number(model.avg_output_tps))
+    ? Number(model.avg_output_tps).toFixed(1)
+    : '—'
+  return t('usage.tpsTooltipSummary', {
+    weighted: weighted.toFixed(1),
+    avg,
+    samples: formatNumber(model.tps_sample_count ?? 0),
+  })
 }
 </script>

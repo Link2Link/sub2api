@@ -91,8 +91,8 @@ describe('useModelWhitelist', () => {
     const models = getModelsByPlatform('antigravity')
 
     expect(models).toContain('gemini-2.5-flash-image')
-    expect(models).toContain('gemini-3.1-flash-image')
-    expect(models).toContain('gemini-3-pro-image')
+    expect(models).not.toContain('gemini-3.1-flash-image')
+    expect(models).not.toContain('gemini-3-pro-image')
   })
 
   it('Claude 模型列表包含新发布的 Claude 模型', () => {
@@ -219,17 +219,10 @@ describe('useModelWhitelist', () => {
     expect(models).toContain('gemini-3.8-flash')
   })
 
-  it('antigravity 模型列表会把新的 Gemini 图片模型排在前面', () => {
-    const models = getModelsByPlatform('antigravity')
-
-    expect(models.indexOf('gemini-3.1-flash-image')).toBeLessThan(models.indexOf('gemini-2.5-flash'))
-    expect(models.indexOf('gemini-2.5-flash-image')).toBeLessThan(models.indexOf('gemini-2.5-flash-lite'))
-  })
-
-  it('antigravity 模型列表包含 Gemini 3.1 Pro 通用别名', () => {
-    const models = getModelsByPlatform('antigravity')
-
-    expect(models).toContain('gemini-3.1-pro')
+  it('Antigravity no longer advertises Gemini 3.1 or its implicit aliases', () => {
+    const retired = (id: string) => id.startsWith('gemini-3.1-') || id === 'gemini-pro-agent'
+    expect(getModelsByPlatform('antigravity').some(retired)).toBe(false)
+    expect(getPresetMappingsByPlatform('antigravity').some(({ from, to }) => retired(from) || retired(to))).toBe(false)
   })
 
   it('Gemini 4 Carbon exposes the official API model without invented aliases', () => {

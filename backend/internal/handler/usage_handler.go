@@ -24,15 +24,18 @@ type userUsageFilters struct {
 }
 
 type userModelStat struct {
-	Model               string  `json:"model"`
-	Requests            int64   `json:"requests"`
-	InputTokens         int64   `json:"input_tokens"`
-	OutputTokens        int64   `json:"output_tokens"`
-	CacheCreationTokens int64   `json:"cache_creation_tokens"`
-	CacheReadTokens     int64   `json:"cache_read_tokens"`
-	TotalTokens         int64   `json:"total_tokens"`
-	Cost                float64 `json:"cost"`
-	ActualCost          float64 `json:"actual_cost"`
+	Model               string   `json:"model"`
+	Requests            int64    `json:"requests"`
+	InputTokens         int64    `json:"input_tokens"`
+	OutputTokens        int64    `json:"output_tokens"`
+	CacheCreationTokens int64    `json:"cache_creation_tokens"`
+	CacheReadTokens     int64    `json:"cache_read_tokens"`
+	TotalTokens         int64    `json:"total_tokens"`
+	Cost                float64  `json:"cost"`
+	ActualCost          float64  `json:"actual_cost"`
+	TPSSampleCount      int64    `json:"tps_sample_count"`
+	AvgOutputTPS        *float64 `json:"avg_output_tps,omitempty"`
+	WeightedOutputTPS   *float64 `json:"weighted_output_tps,omitempty"`
 }
 
 type userGroupStat struct {
@@ -623,6 +626,9 @@ func userModelStatsFromUsageStats(stats []usagestats.ModelStat) []userModelStat 
 			TotalTokens:         stat.TotalTokens,
 			Cost:                stat.Cost,
 			ActualCost:          stat.ActualCost,
+			TPSSampleCount:      stat.TPSSampleCount,
+			AvgOutputTPS:        stat.AvgOutputTPS,
+			WeightedOutputTPS:   stat.WeightedOutputTPS,
 		})
 	}
 	return out

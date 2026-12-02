@@ -30,3 +30,30 @@ func extractGeminiReasoningEffortFromBody(body []byte) *string {
 		return nil
 	}
 }
+
+// Antigravity encodes a selected tier in the wire model. When a caller asks for
+// a level, charge the level actually served (including tier fallback). Budgets
+// and implicit upstream defaults retain the existing base-price contract.
+func antigravityNativeReasoningEffort(body []byte, wireModel string) *string {
+	if !strings.HasPrefix(wireModel, "gemini-") || !geminiModelNameCarriesThinkingTier(wireModel) {
+		return extractGeminiReasoningEffortFromBody(body)
+	}
+	root := gjson.ParseBytes(body)
+	tc := agField(agField(root, "generationConfig", "generation_config"), "thinkingConfig", "thinking_config")
+	if thinkingLevelFromEffort(agField(tc, "thinkingLevel", "thinking_level").String()) == "" {
+		return nil
+	}
+	for _, suffix := range geminiThinkingVariantSuffixes {
+		if strings.HasSuffix(wireModel, suffix) {
+			tier := strings.TrimPrefix(suffix, "-")
+			switch tier {
+			case "extra-low":
+				tier = "minimal"
+			case "tiered":
+				return nil
+			}
+			return &tier
+		}
+	}
+	return nil
+}

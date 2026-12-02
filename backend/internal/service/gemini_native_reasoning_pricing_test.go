@@ -41,7 +41,10 @@ func TestGeminiNativeReasoningPricingUsesExplicitForwardedLevel(t *testing.T) {
 					mode = "streaming"
 				}
 				t.Run(provider+"/"+mode+"/"+tc.name, func(t *testing.T) {
-					const model = "gemini-3.1-pro-high"
+					model := "gemini-3.1-pro-high"
+					if provider == "antigravity" {
+						model = "gemini-4-neon"
+					}
 					request := map[string]any{
 						"contents": []any{map[string]any{"role": "user", "parts": []any{map[string]string{"text": "hello"}}}},
 					}
@@ -77,6 +80,7 @@ func TestGeminiNativeReasoningPricingUsesExplicitForwardedLevel(t *testing.T) {
 					var result *ForwardResult
 					if provider == "antigravity" {
 						account = newAntigravityCompatAccount(AccountTypeOAuth)
+						account.Credentials["model_mapping"] = map[string]any{model: model}
 						svc := newAntigravityCompatService(config.GatewayConfig{}, upstream)
 						result, err = svc.ForwardGemini(context.Background(), c, account, model, action, stream, body, false)
 					} else {
@@ -104,7 +108,22 @@ func TestGeminiNativeReasoningPricingUsesExplicitForwardedLevel(t *testing.T) {
 					if wrapped {
 						forwardedPath = "request." + forwardedPath
 					}
-					require.Equal(t, requestedLevel, gjson.GetBytes(upstream.requestBodies[0], forwardedPath).String())
+					if provider == "antigravity" {
+						// A Neon request selects a concrete wire model instead of forwarding a second level.
+						tier := tc.wantEffort
+						switch tier {
+						case "minimal":
+							tier = "low"
+							tc.wantEffort = "low"
+							tc.multiplier = 1.2
+						case "":
+							tier = "high"
+						}
+						require.Equal(t, model+"-"+tier, gjson.GetBytes(upstream.requestBodies[0], "model").String())
+						require.False(t, gjson.GetBytes(upstream.requestBodies[0], forwardedPath).Exists())
+					} else {
+						require.Equal(t, requestedLevel, gjson.GetBytes(upstream.requestBodies[0], forwardedPath).String())
+					}
 					require.Equal(t, tc.wantEffort, optionalStringValue(result.ReasoningEffort))
 					if tc.wantEffort == "" {
 						require.Nil(t, result.ReasoningEffort)

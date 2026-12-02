@@ -66,7 +66,7 @@ func (s *AntigravityGatewayService) pumpAntigravity(c *gin.Context, resp *http.R
 	deadline := o.headers.Add(o.preContentWait)
 	preTimer := time.NewTimer(time.Until(deadline))
 	defer preTimer.Stop()
-	var preCh <-chan time.Time = preTimer.C
+	preCh := preTimer.C
 	idle := s.antigravityCompatStreamTimeout()
 	idleTimer, idleCh := newAntigravityCompatTimer(idle)
 	if idleTimer != nil {

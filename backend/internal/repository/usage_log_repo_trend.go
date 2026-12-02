@@ -450,6 +450,7 @@ func (r *usageLogRepository) GetModelStatsWithUsageFiltersBySource(ctx context.C
 
 func (r *usageLogRepository) getModelStatsWithFiltersBySource(ctx context.Context, startTime, endTime time.Time, userID, apiKeyID, accountID, groupID int64, model string, requestType *int16, stream *bool, billingType *int8, source string, billingMode string, upstreamModelMismatch *bool, nativeCompactionV2 *bool) (results []ModelStat, err error) {
 	modelExpr := resolveModelDimensionExpression(source)
+	tpsFilter := usageLogOutputTPSFilterExpr()
 
 	query := fmt.Sprintf(`
 		SELECT
@@ -462,10 +463,13 @@ func (r *usageLogRepository) getModelStatsWithFiltersBySource(ctx context.Contex
 			COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens), 0) as total_tokens,
 			COALESCE(SUM(total_cost), 0) as cost,
 			COALESCE(SUM(actual_cost), 0) as actual_cost,
-			COALESCE(SUM(COALESCE(account_stats_cost, total_cost) * COALESCE(account_rate_multiplier, 1)), 0) as account_cost
+			COALESCE(SUM(COALESCE(account_stats_cost, total_cost) * COALESCE(account_rate_multiplier, 1)), 0) as account_cost,
+			COUNT(*) FILTER (WHERE %s) as tps_sample_count,
+			AVG(output_tokens * 1000.0 / duration_ms) FILTER (WHERE %s) as avg_output_tps,
+			SUM(output_tokens) FILTER (WHERE %s) * 1000.0 / NULLIF(SUM(duration_ms) FILTER (WHERE %s), 0) as weighted_output_tps
 		FROM usage_logs
 		WHERE created_at >= $1 AND created_at < $2
-	`, modelExpr)
+	`, modelExpr, tpsFilter, tpsFilter, tpsFilter, tpsFilter)
 
 	args := []any{startTime, endTime}
 	if userID > 0 {
@@ -778,6 +782,8 @@ func scanModelStatsRows(rows *sql.Rows) ([]ModelStat, error) {
 	results := make([]ModelStat, 0)
 	for rows.Next() {
 		var row ModelStat
+		var avgOutputTPS sql.NullFloat64
+		var weightedOutputTPS sql.NullFloat64
 		if err := rows.Scan(
 			&row.Model,
 			&row.Requests,
@@ -789,9 +795,14 @@ func scanModelStatsRows(rows *sql.Rows) ([]ModelStat, error) {
 			&row.Cost,
 			&row.ActualCost,
 			&row.AccountCost,
+			&row.TPSSampleCount,
+			&avgOutputTPS,
+			&weightedOutputTPS,
 		); err != nil {
 			return nil, err
 		}
+		row.AvgOutputTPS = nullableFloat64Ptr(avgOutputTPS)
+		row.WeightedOutputTPS = nullableFloat64Ptr(weightedOutputTPS)
 		results = append(results, row)
 	}
 	if err := rows.Err(); err != nil {

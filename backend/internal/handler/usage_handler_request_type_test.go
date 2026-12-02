@@ -295,14 +295,19 @@ func TestUserUsageStatsUsesScopedFilters(t *testing.T) {
 }
 
 func TestUserUsageDashboardModelsOmitsAccountCost(t *testing.T) {
+	avgTPS := 48.5
+	weightedTPS := 45.2
 	repo := &userUsageRepoCapture{
 		modelStats: []usagestats.ModelStat{{
-			Model:       "gpt-5",
-			Requests:    2,
-			TotalTokens: 30,
-			Cost:        0.10,
-			ActualCost:  0.08,
-			AccountCost: 0.07,
+			Model:             "gpt-5",
+			Requests:          2,
+			TotalTokens:       30,
+			Cost:              0.10,
+			ActualCost:        0.08,
+			AccountCost:       0.07,
+			TPSSampleCount:    2,
+			AvgOutputTPS:      &avgTPS,
+			WeightedOutputTPS: &weightedTPS,
 		}},
 	}
 	router := newUserUsageRequestTypeTestRouter(repo)
@@ -315,6 +320,9 @@ func TestUserUsageDashboardModelsOmitsAccountCost(t *testing.T) {
 	body := rec.Body.String()
 	require.Contains(t, body, `"cost":0.1`)
 	require.Contains(t, body, `"actual_cost":0.08`)
+	require.Contains(t, body, `"tps_sample_count":2`)
+	require.Contains(t, body, `"avg_output_tps":48.5`)
+	require.Contains(t, body, `"weighted_output_tps":45.2`)
 	require.NotContains(t, body, "account_cost")
 }
 

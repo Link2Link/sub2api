@@ -66,6 +66,32 @@ var antigravityBuiltinTierModels = map[string]bool{
 	"claude-sonnet-5-5-high": true, "claude-sonnet-5-5-medium": true, "claude-sonnet-5-5-low": true,
 }
 
+// neonUpstreamModel resolves an already-authorized mapping target or a configured
+// fallback. These values can be bare even after the client model was resolved.
+func neonUpstreamModel(target, level string) string {
+	if !antigravity.IsGeminiNeonModel(target) {
+		return target
+	}
+	id := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(target)), "models/")
+	if id != antigravity.GeminiNeonModel {
+		if antigravityBuiltinTierModels[id] {
+			return id
+		}
+		return "" // no such Neon inference tier
+	}
+	ladder, ok := antigravityTierLadders[level]
+	if !ok {
+		ladder = antigravityTierLadders["high"]
+	}
+	for _, tier := range ladder {
+		candidate := id + "-" + tier
+		if antigravityBuiltinTierModels[candidate] {
+			return candidate
+		}
+	}
+	return ""
+}
+
 // hasGeminiThinkingVariantSuffix 判断模型名是否已经带了思考深度后缀。
 func hasGeminiThinkingVariantSuffix(model string) bool {
 	for _, suffix := range geminiThinkingVariantSuffixes {
@@ -182,6 +208,10 @@ func resolveGeminiThinkingVariantForLevel(account *Account, requestedModel strin
 		return "", false
 	}
 	model := strings.TrimSpace(strings.TrimPrefix(requestedModel, "models/"))
+	// Retired 3.1 names are served only through an administrator's own mapping.
+	if strings.HasPrefix(model, "gemini-3.1-") {
+		return "", false
+	}
 	unified := antigravityUnifiedTierFamilies[model]
 	if (!strings.HasPrefix(model, "gemini-") && !unified) || hasGeminiThinkingVariantSuffix(model) {
 		return "", false

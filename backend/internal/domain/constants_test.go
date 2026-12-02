@@ -1,6 +1,9 @@
 package domain
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestDefaultAntigravityModelMapping_ImageCompatibilityAliases(t *testing.T) {
 	t.Parallel()
@@ -8,10 +11,6 @@ func TestDefaultAntigravityModelMapping_ImageCompatibilityAliases(t *testing.T) 
 	cases := map[string]string{
 		"gemini-2.5-flash-image":         "gemini-2.5-flash-image",
 		"gemini-2.5-flash-image-preview": "gemini-2.5-flash-image",
-		"gemini-3.1-flash-image":         "gemini-3.1-flash-image",
-		"gemini-3.1-flash-image-preview": "gemini-3.1-flash-image",
-		"gemini-3-pro-image":             "gemini-3.1-flash-image",
-		"gemini-3-pro-image-preview":     "gemini-3.1-flash-image",
 	}
 
 	for from, want := range cases {
@@ -59,24 +58,12 @@ func TestDefaultAntigravityModelMapping_PreservesExplicitSonnet45AndMigratesLega
 	}
 }
 
-func TestDefaultAntigravityModelMapping_Gemini31ProAliases(t *testing.T) {
-	t.Parallel()
-
-	cases := map[string]string{
-		AntigravityGemini31ProAgentModel: AntigravityGemini31ProAgentModel,
-		"gemini-3.1-pro":                 AntigravityGemini31ProAgentModel,
-		"gemini-3.1-pro-high":            AntigravityGemini31ProAgentModel,
-		"gemini-3.1-pro-preview":         AntigravityGemini31ProAgentModel,
-		"gemini-3.1-pro-low":             "gemini-3.1-pro-low",
-	}
-
-	for from, want := range cases {
-		got, ok := DefaultAntigravityModelMapping[from]
-		if !ok {
-			t.Fatalf("expected mapping for %q to exist", from)
-		}
-		if got != want {
-			t.Fatalf("unexpected mapping for %q: got %q want %q", from, got, want)
+func TestDefaultAntigravityModelMapping_RetiresGemini31(t *testing.T) {
+	for from, to := range DefaultAntigravityModelMapping {
+		for _, id := range []string{from, to} {
+			if strings.HasPrefix(id, "gemini-3.1-") || id == "gemini-pro-agent" {
+				t.Fatalf("retired model in default mapping: %s -> %s", from, to)
+			}
 		}
 	}
 }

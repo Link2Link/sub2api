@@ -19,6 +19,8 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
+	"go.uber.org/zap"
 )
 
 // antigravityRetryLoopParams 重试循环的参数
@@ -43,7 +45,8 @@ type antigravityRetryLoopParams struct {
 
 // antigravityRetryLoopResult 重试循环的结果
 type antigravityRetryLoopResult struct {
-	resp *http.Response
+	resp        *http.Response
+	upstreamURL string
 }
 
 // resolveAntigravityForwardBaseURL 解析转发用 base URL。
@@ -147,6 +150,7 @@ func (s *AntigravityGatewayService) handleSmartRetry(p antigravityRetryLoopParam
 			AccountName:        p.account.Name,
 			UpstreamStatusCode: resp.StatusCode,
 			UpstreamRequestID:  resp.Header.Get("x-request-id"),
+			UpstreamURL:        safeUpstreamURL(baseURL + "/v1internal:" + p.action),
 			Kind:               "failover",
 			Message:            sanitizeUpstreamErrorMessage(strings.TrimSpace(extractAntigravityErrorMessage(respBody))),
 			Detail:             s.getUpstreamErrorDetail(respBody),
@@ -543,6 +547,7 @@ func (s *AntigravityGatewayService) antigravityRetryLoop(p antigravityRetryLoopP
 
 	var resp *http.Response
 	var usedBaseURL string
+	var lastUpstreamURL string
 	logBody := p.settingService != nil && p.settingService.cfg != nil && p.settingService.cfg.Gateway.LogUpstreamErrorBody
 	maxBytes := 2048
 	if p.settingService != nil && p.settingService.cfg != nil && p.settingService.cfg.Gateway.LogUpstreamErrorBodyMaxBytes > 0 {
@@ -571,7 +576,11 @@ urlFallbackLoop:
 			if err != nil {
 				return nil, err
 			}
+			lastUpstreamURL = safeUpstreamURL(upstreamReq.URL.String())
 
+			if p.c != nil && attempt == 1 {
+				SetOpsUpstreamModel(p.c, gjson.GetBytes(p.body, "model").String())
+			}
 			resp, err = doAntigravityInference(p.httpUpstream, upstreamReq, p.body, p.proxyURL, p.account)
 			if err == nil && resp == nil {
 				err = errors.New("upstream returned nil response")
@@ -726,6 +735,7 @@ urlFallbackLoop:
 				}
 
 				// 其他 4xx 错误或重试用尽，直接返回
+				s.logAntigravityUpstreamHTTPError(p, lastUpstreamURL, attempt, resp.StatusCode, resp.Header, respBody, logBody, maxBytes)
 				resp = &http.Response{
 					StatusCode: resp.StatusCode,
 					Header:     resp.Header.Clone(),
@@ -748,7 +758,80 @@ urlFallbackLoop:
 		s.resetInternal500Counter(p.ctx, p.prefix, p.account.ID)
 	}
 
-	return &antigravityRetryLoopResult{resp: resp}, nil
+	return &antigravityRetryLoopResult{resp: resp, upstreamURL: lastUpstreamURL}, nil
+}
+
+// logAntigravityUpstreamHTTPError 在非重试 4xx 或重试耗尽返回给上层前记录结构化诊断元数据
+// （只记录路由、模型、计数、响应头与上游错误体，不记录提示词正文或凭据）。
+func (s *AntigravityGatewayService) logAntigravityUpstreamHTTPError(
+	p antigravityRetryLoopParams,
+	upstreamURL string,
+	attempt int,
+	statusCode int,
+	headers http.Header,
+	respBody []byte,
+	logBody bool,
+	maxBytes int,
+) {
+	ctx := p.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var accountID int64
+	if p.account != nil {
+		accountID = p.account.ID
+	}
+	root := gjson.ParseBytes(p.body)
+	upstreamModel := strings.TrimSpace(root.Get("model").String())
+	requestType := strings.TrimSpace(root.Get("requestType").String())
+	v1RequestID := strings.TrimSpace(root.Get("requestId").String())
+	contentsCount := len(root.Get("request.contents").Array())
+	toolsCount := len(root.Get("request.tools").Array())
+	hasSystemInstruction := root.Get("request.systemInstruction").Exists()
+	hasContinuationToken := strings.TrimSpace(root.Get("request.continuationToken").String()) != ""
+	thinkingLevel := strings.TrimSpace(root.Get("request.generationConfig.thinkingConfig.thinkingLevel").String())
+	if thinkingLevel == "" {
+		thinkingLevel = strings.TrimSpace(root.Get("request.generationConfig.thinkingConfig.thinking_level").String())
+	}
+
+	fields := []zap.Field{
+		zap.String("component", "service.antigravity_gateway"),
+		zap.Int64("account_id", accountID),
+		zap.String("requested_model", strings.TrimSpace(p.requestedModel)),
+		zap.String("upstream_model", upstreamModel),
+		zap.String("upstream_url", upstreamURL),
+		zap.String("action", p.action),
+		zap.String("request_type", requestType),
+		zap.String("v1_request_id", v1RequestID),
+		zap.Int("attempt", attempt),
+		zap.Int("upstream_status_code", statusCode),
+		zap.Int("wire_body_bytes", len(p.body)),
+		zap.Int("contents_count", contentsCount),
+		zap.Int("tools_count", toolsCount),
+		zap.Bool("has_system_instruction", hasSystemInstruction),
+		zap.Bool("has_continuation_token", hasContinuationToken),
+	}
+	if thinkingLevel != "" {
+		fields = append(fields, zap.String("thinking_level", thinkingLevel))
+	}
+	if headers != nil {
+		if reqID := strings.TrimSpace(headers.Get("x-request-id")); reqID != "" {
+			fields = append(fields, zap.String("upstream_request_id", reqID))
+		}
+		if ct := strings.TrimSpace(headers.Get("content-type")); ct != "" {
+			fields = append(fields, zap.String("upstream_content_type", ct))
+		}
+		if uploadID := strings.TrimSpace(headers.Get("x-guploader-uploadid")); uploadID != "" {
+			fields = append(fields, zap.String("upstream_upload_id", uploadID))
+		}
+	}
+	if upstreamMsg := sanitizeUpstreamErrorMessage(strings.TrimSpace(extractAntigravityErrorMessage(respBody))); upstreamMsg != "" {
+		fields = append(fields, zap.String("upstream_error_message", upstreamMsg))
+	}
+	if logBody && len(respBody) > 0 {
+		fields = append(fields, zap.String("upstream_error_body", truncateForLog(respBody, maxBytes)))
+	}
+	logger.FromContext(ctx).Warn("antigravity.upstream_http_error", fields...)
 }
 
 // shouldRetryAntigravityError 判断是否应该重试
