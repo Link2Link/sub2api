@@ -1484,3 +1484,79 @@ func TestKimiK31RemotePricingOverridesBundledDefaults(t *testing.T) {
 		})
 	}
 }
+
+func TestMiniMaxM4AndM31FlashPricingCatalogFallback(t *testing.T) {
+	// 即使未配置 fallback 文件且远程目录尚未收录 MiniMax-M4 / M3.1-Flash，
+	// buildPricingData 也会补齐海外美元标价并进入同步模型列表与官方参考价。
+	cfg := &config.Config{}
+	svc := &PricingService{cfg: cfg}
+	data, _, err := svc.buildPricingData([]byte(`{"unrelated-model":{"input_cost_per_token":0.000001,"output_cost_per_token":0.000002,"mode":"chat","litellm_provider":"test"}}`))
+	require.NoError(t, err)
+	svc.pricingData = data
+
+	platform, ok := domain.LookupPlatform(domain.PlatformMiniMax)
+	require.True(t, ok)
+	synced := svc.ListModelNamesForPlatform(platform)
+	require.Contains(t, synced, "minimax-m4")
+	require.Contains(t, synced, "minimax-m3.1-flash")
+
+	billing := NewBillingService(cfg, svc)
+	for _, tt := range []struct {
+		model                   string
+		input, output, cacheHit float64
+	}{
+		{"MiniMax-M4", 0.80e-6, 3.10e-6, 0.05e-6},
+		{"minimax-m4", 0.80e-6, 3.10e-6, 0.05e-6},
+		{"MiniMax-M3.1-Flash", 0.15e-6, 0.60e-6, 0.015e-6},
+	} {
+		t.Run(tt.model, func(t *testing.T) {
+			identified := svc.GetIdentifiedModelPricing(tt.model)
+			require.NotNil(t, identified)
+			require.InDelta(t, tt.input, identified.InputCostPerToken, 1e-12)
+			require.InDelta(t, tt.output, identified.OutputCostPerToken, 1e-12)
+			require.InDelta(t, tt.cacheHit, identified.CacheReadInputTokenCost, 1e-12)
+
+			pricing, err := billing.GetModelPricing(tt.model)
+			require.NoError(t, err)
+			require.InDelta(t, tt.input, pricing.InputPricePerToken, 1e-12)
+			require.InDelta(t, tt.output, pricing.OutputPricePerToken, 1e-12)
+			require.InDelta(t, tt.cacheHit, pricing.CacheReadPricePerToken, 1e-12)
+		})
+	}
+
+	// 远程目录一旦收录，优先使用远程价，不被静态兜底覆盖。
+	remote, err := json.Marshal(map[string]any{
+		"minimax-m4": map[string]any{
+			"input_cost_per_token": 1.2e-6, "output_cost_per_token": 4.5e-6,
+			"cache_read_input_token_cost": 0.08e-6,
+			"litellm_provider": "minimax", "mode": "chat",
+		},
+	})
+	require.NoError(t, err)
+	merged, _, err := svc.buildPricingData(remote)
+	require.NoError(t, err)
+	require.InDelta(t, 1.2e-6, merged["minimax-m4"].InputCostPerToken, 1e-12)
+	require.InDelta(t, 4.5e-6, merged["minimax-m4"].OutputCostPerToken, 1e-12)
+}
+
+func TestMiniMaxM4BundledFallbackJSONEntry(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("..", "..", "resources", "model-pricing", "model_prices_and_context_window.json"))
+	require.NoError(t, err)
+	svc := &PricingService{}
+	parsed, err := svc.parsePricingData(body)
+	require.NoError(t, err)
+
+	m4 := parsed["minimax-m4"]
+	require.NotNil(t, m4)
+	require.Equal(t, "minimax", m4.LiteLLMProvider)
+	require.InDelta(t, 0.80e-6, m4.InputCostPerToken, 1e-12)
+	require.InDelta(t, 3.10e-6, m4.OutputCostPerToken, 1e-12)
+	require.InDelta(t, 0.05e-6, m4.CacheReadInputTokenCost, 1e-12)
+
+	flash := parsed["minimax-m3.1-flash"]
+	require.NotNil(t, flash)
+	require.Equal(t, "minimax", flash.LiteLLMProvider)
+	require.InDelta(t, 0.15e-6, flash.InputCostPerToken, 1e-12)
+	require.InDelta(t, 0.60e-6, flash.OutputCostPerToken, 1e-12)
+	require.InDelta(t, 0.015e-6, flash.CacheReadInputTokenCost, 1e-12)
+}

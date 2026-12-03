@@ -944,7 +944,22 @@ func (s *BillingService) initFallbackPricing() {
 	}
 
 	// ---- MiniMax M 系列 ----
-	// Source: https://platform.minimax.io/docs/guides/pricing-paygo
+	// Source: https://platform.minimax.io/docs/pricing/overview
+	// M4 / M3.1-Flash 海外官方按量 USD 标价：
+	//   - MiniMax-M4: $0.80 input / $3.10 output / $0.05 cache read per MTok
+	//   - MiniMax-M3.1-Flash: $0.15 input / $0.60 output / $0.015 cache read per MTok
+	s.fallbackPrices["minimax-m4"] = &ModelPricing{
+		InputPricePerToken:     0.80e-6, // $0.80 per MTok
+		OutputPricePerToken:    3.10e-6, // $3.10 per MTok
+		CacheReadPricePerToken: 0.05e-6, // $0.05 per MTok
+		SupportsCacheBreakdown: false,
+	}
+	s.fallbackPrices["minimax-m3.1-flash"] = &ModelPricing{
+		InputPricePerToken:     0.15e-6,  // $0.15 per MTok
+		OutputPricePerToken:    0.60e-6,  // $0.60 per MTok
+		CacheReadPricePerToken: 0.015e-6, // $0.015 per MTok
+		SupportsCacheBreakdown: false,
+	}
 	// 注意：MiniMax M3 在 >512K context 时价格翻倍，本兜底采用 ≤512K 标准 tier（保守口径，对用户有利）。
 	// 如需支持长上下文 multiplier，可后续参考 GPT-5.4 模式扩展 LongContextXxx 字段。
 	s.fallbackPrices["minimax-m3"] = &ModelPricing{
@@ -1348,7 +1363,14 @@ func (s *BillingService) getFallbackPricing(model string) *ModelPricing {
 		return s.fallbackPrices["kimi-k2"]
 	}
 
-	// MiniMax M 系列（M3 / M2.7 / M2.5 / M2.1 / M2；含 highspeed 变体）
+	// MiniMax M 系列（M4 / M3.1-Flash / M3 / M2.7 / M2.5 / M2.1 / M2；含 highspeed 变体）
+	// 注意：minimax-m3.1-flash 必须排在 minimax-m3 之前，否则会被后者子串抢走。
+	if strings.Contains(modelLower, "minimax-m4") {
+		return s.fallbackPrices["minimax-m4"]
+	}
+	if strings.Contains(modelLower, "minimax-m3.1-flash") || strings.Contains(modelLower, "minimax-m3-1-flash") {
+		return s.fallbackPrices["minimax-m3.1-flash"]
+	}
 	if strings.Contains(modelLower, "minimax-m3") {
 		return s.fallbackPrices["minimax-m3"]
 	}

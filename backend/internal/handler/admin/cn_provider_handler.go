@@ -49,6 +49,26 @@ func (h *CNProviderHandler) QueryQuota(c *gin.Context) {
 	response.Success(c, result)
 }
 
+// QueryQuotaWindowStats 查询账号各滚动窗口（5h/weekly/monthly）自窗口起点以来的本地用量。
+// 只读本地 usage_logs，不触发上游探测；管理端据此显示窗口用量与预计总费用。
+func (h *CNProviderHandler) QueryQuotaWindowStats(c *gin.Context) {
+	accountID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		response.BadRequest(c, "Invalid account ID")
+		return
+	}
+	if h == nil || h.quotaService == nil {
+		response.BadRequest(c, "cn provider quota service is not enabled")
+		return
+	}
+	windows, err := h.quotaService.QueryWindowStats(c.Request.Context(), accountID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, gin.H{"windows": windows})
+}
+
 // QueryBalance 查询 payg 账号余额。
 func (h *CNProviderHandler) QueryBalance(c *gin.Context) {
 	accountID, err := strconv.ParseInt(c.Param("id"), 10, 64)

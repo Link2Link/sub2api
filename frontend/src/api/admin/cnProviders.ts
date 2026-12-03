@@ -4,6 +4,7 @@
  */
 
 import { apiClient } from '../client'
+import type { WindowStats } from '@/types'
 
 /** 滚动用量窗口档（5 小时 / 每周），对齐后端 service.CNQuotaTier。 */
 export interface CNQuotaTier {
@@ -58,6 +59,29 @@ export async function queryQuota(id: number): Promise<CNProviderQuotaProbeResult
   return data
 }
 
+/** 单个滚动窗口自窗口起点以来的本地用量（对齐后端 service.CNQuotaWindowStats）。 */
+export interface CNQuotaWindowStats {
+  window: '5h' | 'weekly' | 'monthly'
+  start_at: string
+  reset_at?: string
+  window_stats: WindowStats
+}
+
+export interface CNQuotaWindowStatsResult {
+  windows: CNQuotaWindowStats[]
+}
+
+/**
+ * 查询滚动窗口内的本地用量（requests / tokens / cost）。
+ * 只读本地用量库，不触发上游探测；窗口起点由账号 extra 的 reset_at 快照反推。
+ */
+export async function queryQuotaWindowStats(id: number): Promise<CNQuotaWindowStatsResult> {
+  const { data } = await apiClient.get<CNQuotaWindowStatsResult>(
+    `/admin/cn-providers/accounts/${id}/quota-window-stats`
+  )
+  return data
+}
+
 /** 查询 payg 账号余额。 */
 export async function queryBalance(id: number): Promise<CNProviderBalanceResult> {
   const { data } = await apiClient.get<CNProviderBalanceResult>(
@@ -68,5 +92,6 @@ export async function queryBalance(id: number): Promise<CNProviderBalanceResult>
 
 export default {
   queryQuota,
+  queryQuotaWindowStats,
   queryBalance
 }

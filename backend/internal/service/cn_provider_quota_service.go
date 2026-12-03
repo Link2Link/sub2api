@@ -15,6 +15,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
 	"github.com/tidwall/gjson"
 	"golang.org/x/sync/singleflight"
 )
@@ -68,6 +69,39 @@ type CNProviderQuotaProbeResult struct {
 	Balance *CNProviderBalanceResult `json:"balance,omitempty"`
 }
 
+// CNQuotaWindowStats 单个滚动窗口（5h / weekly / monthly）自窗口起点以来的本地用量。
+//
+// 与 CNQuotaTier（上游额度使用率）配套：tier 给百分比，window_stats 给本地 usage_logs
+// 聚合出的请求数 / token / 费用，管理端据此显示窗口用量并估算「打满 100% 时的总费用」。
+type CNQuotaWindowStats struct {
+	Window      string       `json:"window"` // "5h" | "weekly" | "monthly"
+	StartAt     time.Time    `json:"start_at"`
+	ResetAt     string       `json:"reset_at,omitempty"` // 取自账号 extra 快照，RFC3339
+	WindowStats *WindowStats `json:"window_stats"`
+}
+
+// cnQuotaWindowStatsReader 读取账号自某时间点以来的本地用量（usage_logs 聚合）。
+type cnQuotaWindowStatsReader interface {
+	GetAccountWindowStats(ctx context.Context, accountID int64, startTime time.Time) (*usagestats.AccountStats, error)
+}
+
+// cnQuotaWindowStatsPlatforms 允许查询窗口本地用量的平台。目前只有 MiniMax 账号在管理端
+// 展示窗口用量与预计总费用；其余国产供应商的窗口口径各不相同，按需再放开。
+var cnQuotaWindowStatsPlatforms = map[string]struct{}{
+	PlatformMiniMax: {},
+}
+
+// cnQuotaWindows 滚动窗口时长：reset_at 已知时窗口起点 = reset_at - 时长，
+// 否则退化为 now - 时长（与 codexWindowStatsStart 的口径一致）。
+var cnQuotaWindows = []struct {
+	window   string
+	duration time.Duration
+}{
+	{"5h", 5 * time.Hour},
+	{"weekly", 7 * 24 * time.Hour},
+	{"monthly", 30 * 24 * time.Hour},
+}
+
 // CNProviderQuotaService 探测 Kimi / Zhipu / MiniMax Coding Plan、OpenCode Go、
 // Command Code 与 Cline（ClinePass）的滚动窗口用量。
 type CNProviderQuotaService struct {
@@ -75,6 +109,7 @@ type CNProviderQuotaService struct {
 	proxyRepo    ProxyRepository
 	httpUpstream HTTPUpstream
 	cfg          *config.Config
+	usageLogRepo cnQuotaWindowStatsReader
 	flight       singleflight.Group
 }
 
@@ -91,6 +126,89 @@ func NewCNProviderQuotaService(
 		httpUpstream: httpUpstream,
 		cfg:          cfg,
 	}
+}
+
+// SetUsageLogRepo 注入本地用量读取器（窗口统计用）。未注入时 QueryWindowStats 报未配置。
+func (s *CNProviderQuotaService) SetUsageLogRepo(repo cnQuotaWindowStatsReader) {
+	if s == nil {
+		return
+	}
+	s.usageLogRepo = repo
+}
+
+// QueryWindowStats 返回账号各滚动窗口自窗口起点以来的本地用量（requests / tokens / cost）。
+//
+// 只读本地 usage_logs，不触发上游探测：窗口起点取账号 extra 里的 reset_at 快照反推，
+// 快照缺失或已过期时退化为 now - 窗口时长。单个窗口查询失败只跳过该窗口，不影响其余窗口。
+func (s *CNProviderQuotaService) QueryWindowStats(ctx context.Context, accountID int64) ([]CNQuotaWindowStats, error) {
+	if s == nil || s.accountRepo == nil || s.usageLogRepo == nil {
+		return nil, infraerrors.New(http.StatusInternalServerError, "CN_QUOTA_NOT_CONFIGURED", "cn provider quota service is not configured")
+	}
+	account, err := s.accountRepo.GetByID(ctx, accountID)
+	if err != nil {
+		return nil, infraerrors.Newf(http.StatusNotFound, "CN_QUOTA_ACCOUNT_NOT_FOUND", "account not found: %v", err)
+	}
+	if err := validateCodingPlanAccount(account); err != nil {
+		return nil, err
+	}
+	provider := account.GetCodingPlanProvider()
+	if _, ok := cnQuotaWindowStatsPlatforms[provider]; !ok {
+		return nil, infraerrors.Newf(http.StatusBadRequest, "CN_QUOTA_WINDOW_STATS_UNSUPPORTED",
+			"window usage stats are not available for platform: %s", provider)
+	}
+
+	now := time.Now().UTC()
+	out := make([]CNQuotaWindowStats, 0, len(cnQuotaWindows))
+	for _, w := range cnQuotaWindows {
+		resetAt := cnExtraString(account.Extra, cnExtraKey(provider, cnQuotaResetSuffix(w.window)))
+		start := cnQuotaWindowStart(resetAt, w.duration, now)
+		stats, err := s.usageLogRepo.GetAccountWindowStats(ctx, accountID, start)
+		if err != nil {
+			slog.Warn("cn_quota_window_stats_failed",
+				"account_id", accountID, "provider", provider, "window", w.window, "error", err)
+			continue
+		}
+		out = append(out, CNQuotaWindowStats{
+			Window:      w.window,
+			StartAt:     start,
+			ResetAt:     resetAt,
+			WindowStats: windowStatsFromAccountStats(stats),
+		})
+	}
+	return out, nil
+}
+
+// cnQuotaResetSuffix 窗口名 → extra 快照里的 reset_at 键后缀。
+func cnQuotaResetSuffix(window string) string {
+	switch window {
+	case "weekly":
+		return cnExtraSuffixWeeklyReset
+	case "monthly":
+		return cnExtraSuffixMonthlyReset
+	default:
+		return cnExtraSuffix5hReset
+	}
+}
+
+// cnQuotaWindowStart 由 reset_at 反推窗口起点；reset_at 缺失/已过期/不可解析时退化为 now - 时长。
+func cnQuotaWindowStart(resetAt string, window time.Duration, now time.Time) time.Time {
+	if resetAt != "" {
+		if ts, err := time.Parse(time.RFC3339, resetAt); err == nil && ts.After(now) {
+			return ts.Add(-window)
+		}
+	}
+	return now.Add(-window)
+}
+
+// cnExtraString 读取账号 extra 里的字符串快照值（缺失/非字符串返回空串）。
+func cnExtraString(extra map[string]any, key string) string {
+	if extra == nil {
+		return ""
+	}
+	if v, ok := extra[key].(string); ok {
+		return strings.TrimSpace(v)
+	}
+	return ""
 }
 
 // QueryUsage 探测指定账号的 Coding Plan 滚动窗口用量并落 Extra 快照。

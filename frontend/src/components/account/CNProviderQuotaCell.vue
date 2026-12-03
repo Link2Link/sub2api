@@ -15,6 +15,9 @@
         :color="tier.window === 'weekly' ? 'emerald' : 'indigo'"
         :utilization="tier.used_percent"
         :resets-at="tier.reset_at"
+        :window-stats="windowStatsFor(tier.window)"
+        :estimated-total-cost="estimatedTotalCostFor(tier)"
+        :estimated-total-cost-low-confidence="estimateLowConfidenceFor(tier)"
       />
     </div>
 
@@ -63,8 +66,9 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
-import type { CNProviderQuotaProbeResult } from '@/api/admin/cnProviders'
-import type { Account } from '@/types'
+import type { CNProviderQuotaProbeResult, CNQuotaTier } from '@/api/admin/cnProviders'
+import type { Account, WindowStats } from '@/types'
+import { estimateWindowTotalCost, isEstimateLowConfidence } from '@/utils/windowCostEstimate'
 import { cnQuotaCellVisible } from './credentialsBuilder'
 import UsageProgressBar from './UsageProgressBar.vue'
 
@@ -143,6 +147,7 @@ const snapshotIsStale = computed(() => {
 // 避免静默失败导致单元格空白无提示）。
 onMounted(() => {
   if (!visible.value) return
+  loadWindowStats()
   if (!snapshotIsStale.value) return
   // 模块级去抖：列表页每行一个实例，翻页/筛选/刷新会重复挂载；同一账号
   // 短时间内已自动探测过则跳过，避免对上游形成探测风暴。
@@ -178,6 +183,42 @@ const windowLabel = (window: string) => {
   return t('admin.accounts.cnProviders.window5h')
 }
 
+// ===== 窗口本地用量 + 预计总费用（仅 MiniMax） =====
+// 额度条形图来自上游快照（使用率 / 重置时间）；窗口内的请求数、token、费用来自本地
+// 用量库，由 /quota-window-stats 单独返回（只读本地库，不探测上游）。预计总费用 =
+// 窗口已产生费用 ÷ 使用率 × 100，与 Anthropic / OpenAI / Grok 的口径一致。
+const supportsWindowStats = computed(() => props.account.platform === 'minimax')
+
+const windowStatsByWindow = ref<Record<string, WindowStats>>({})
+let statsGeneration = 0
+
+const windowStatsFor = (window: string): WindowStats | null =>
+  windowStatsByWindow.value[window] ?? null
+
+const estimatedTotalCostFor = (tier: CNQuotaTier): number | null =>
+  estimateWindowTotalCost({
+    utilization: tier.used_percent,
+    window_stats: windowStatsFor(tier.window)
+  })
+
+const estimateLowConfidenceFor = (tier: CNQuotaTier): boolean =>
+  isEstimateLowConfidence(estimatedTotalCostFor(tier), tier.used_percent)
+
+const loadWindowStats = async () => {
+  if (!supportsWindowStats.value) return
+  const generation = ++statsGeneration
+  const accountID = props.account.id
+  try {
+    const result = await adminAPI.cnProviders.queryQuotaWindowStats(accountID)
+    if (generation !== statsGeneration) return
+    const next: Record<string, WindowStats> = {}
+    for (const w of result.windows ?? []) next[w.window] = w.window_stats
+    windowStatsByWindow.value = next
+  } catch {
+    // 窗口用量只是补充信息：查询失败时保持已有数据，不覆盖额度条形图，也不显示错误行。
+  }
+}
+
 const handleProbe = async () => {
   if (loading.value) return
   const generation = ++probeGeneration
@@ -190,6 +231,8 @@ const handleProbe = async () => {
     // 失败时保留已渲染的快照条形图（仅显示错误行），成功才覆盖。
     if (result.success) {
       probeData.value = result
+      // 探测刷新了 reset_at，窗口起点可能前移：重新拉一次窗口用量。
+      loadWindowStats()
     } else {
       error.value = result.error || t('common.error')
     }
@@ -207,6 +250,17 @@ watch(
     probeData.value = null
     error.value = null
     loading.value = false
+    statsGeneration++
+    windowStatsByWindow.value = {}
+    if (visible.value) loadWindowStats()
+  }
+)
+
+// 后台周期探测回写快照（usage_updated_at 变化）时窗口起点可能已前移，重新拉取窗口用量。
+watch(
+  () => readExtraString(`${props.account.platform}_usage_updated_at`),
+  () => {
+    if (visible.value) loadWindowStats()
   }
 )
 </script>

@@ -8,6 +8,13 @@ import { buildModelMappingObject, getModelsByPlatform, getPresetMappingsByPlatfo
 import { BUILTIN_PLATFORM_CATALOG, resetPlatformCatalog, setPlatformCatalog } from '@/constants/platformCatalog'
 
 describe('useModelWhitelist', () => {
+  it('MiniMax 模型列表包含 M4 与 M3.1-Flash', () => {
+    const models = getModelsByPlatform('minimax')
+    expect(models).toContain('MiniMax-M4')
+    expect(models).toContain('MiniMax-M3.1-Flash')
+    expect(models).toContain('MiniMax-M3')
+  })
+
   it('Kimi Coding Plan model options include exact K3.1 IDs', () => {
     for (const platform of ['kimi', 'moonshot']) {
       const models = getModelsByPlatform(platform)

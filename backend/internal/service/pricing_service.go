@@ -248,6 +248,27 @@ var (
 		Mode:                    "chat",
 		SupportsPromptCaching:   true,
 	}
+	// MiniMax 海外官方按量 USD 标价（https://platform.minimax.io/docs/pricing/overview）：
+	// 上游价目仓库尚未收录新发布型号时，作为静态目录兜底，确保渠道同步列表、计费与模型广场官方参考价立即可用；
+	// 上游价目或 fallback/override 文件中若已存在同名条目，以它们为准。
+	builtinStaticFallbackModels = map[string]*LiteLLMModelPricing{
+		"minimax-m4": {
+			InputCostPerToken:       8e-07,  // $0.80 per MTok
+			OutputCostPerToken:      3.1e-6, // $3.10 per MTok
+			CacheReadInputTokenCost: 5e-08,  // $0.05 per MTok
+			LiteLLMProvider:         "minimax",
+			Mode:                    "chat",
+			SupportsPromptCaching:   true,
+		},
+		"minimax-m3.1-flash": {
+			InputCostPerToken:       1.5e-07, // $0.15 per MTok
+			OutputCostPerToken:      6e-07,   // $0.60 per MTok
+			CacheReadInputTokenCost: 1.5e-08, // $0.015 per MTok
+			LiteLLMProvider:         "minimax",
+			Mode:                    "chat",
+			SupportsPromptCaching:   true,
+		},
+	}
 )
 
 // tokenPriceOverrides tracks explicit nonnegative rates from pricing.override_file.
@@ -1129,7 +1150,24 @@ func (s *PricingService) buildPricingData(body []byte) (map[string]*LiteLLMModel
 	}
 	data = s.mergeFallbackPricingData(data)
 	data = s.mergeOverrideOnlyModels(data)
+	data = mergeBuiltinStaticFallbackModels(data)
 	return data, fingerprint, nil
+}
+
+// mergeBuiltinStaticFallbackModels 补齐上游目录、fallback 文件与 override 文件均缺失的
+// 内置静态目录条目（只补缺不覆盖），避免纯二进制升级时忘记同步磁盘 fallback JSON 导致新模型缺价。
+func mergeBuiltinStaticFallbackModels(data map[string]*LiteLLMModelPricing) map[string]*LiteLLMModelPricing {
+	if data == nil {
+		data = make(map[string]*LiteLLMModelPricing)
+	}
+	for name, card := range builtinStaticFallbackModels {
+		if _, exists := data[name]; exists {
+			continue
+		}
+		cloned := *card
+		data[name] = &cloned
+	}
+	return data
 }
 
 // loadPricingData 从本地文件加载价格数据

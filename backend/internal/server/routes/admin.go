@@ -521,6 +521,8 @@ func registerCNProviderRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	{
 		// Coding Plan 滚动窗口用量（kimi/zhipu coding 账号）。
 		cn.GET("/accounts/:id/quota", h.Admin.CNProvider.QueryQuota)
+		// 滚动窗口内的本地用量（requests/tokens/cost），只读本地库，不探测上游。
+		cn.GET("/accounts/:id/quota-window-stats", h.Admin.CNProvider.QueryQuotaWindowStats)
 		// payg 账号余额（kimi/deepseek；zhipu 无余额端点）。
 		cn.GET("/accounts/:id/balance", h.Admin.CNProvider.QueryBalance)
 	}

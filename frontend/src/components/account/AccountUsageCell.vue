@@ -787,13 +787,17 @@
 import { ref, computed, onMounted, onBeforeUnmount, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
-import type { Account, AccountUsageInfo, GeminiCredentials, UsageProgress, WindowStats } from '@/types'
+import type { Account, AccountUsageInfo, GeminiCredentials, WindowStats } from '@/types'
 import { buildAccountUsageRefreshKey } from '@/utils/accountUsageRefresh'
 import { antigravityWindowBars } from '@/utils/antigravityQuotaBars'
 import { enqueueUsageRequest } from '@/utils/usageLoadQueue'
 import { formatCompactNumber, formatDateTime } from '@/utils/format'
 import { isOfficialGeminiBaseUrl } from '@/utils/geminiExplicitCache'
 import { supportsAccountQuota } from '@/utils/accountQuota'
+import {
+  estimateWindowTotalCost,
+  isEstimateLowConfidence
+} from '@/utils/windowCostEstimate'
 import UsageProgressBar from './UsageProgressBar.vue'
 import AccountQuotaInfo from './AccountQuotaInfo.vue'
 import ClaudeResetCreditsCell from './ClaudeResetCreditsCell.vue'
@@ -941,27 +945,6 @@ const hasOpenAIQuotaObservation = computed(() => {
   return windows.some(window => window && !window.utilization_unknown)
 })
 
-function estimateWindowTotalCost(
-  window?: Pick<UsageProgress, 'utilization' | 'utilization_unknown' | 'window_stats'> | null
-) {
-  const utilization = window?.utilization
-  const currentCost = window?.window_stats?.cost
-  if (
-    window?.utilization_unknown ||
-    typeof utilization !== 'number' ||
-    typeof currentCost !== 'number' ||
-    !Number.isFinite(utilization) ||
-    !Number.isFinite(currentCost) ||
-    utilization <= 0 ||
-    currentCost <= 0
-  ) {
-    return null
-  }
-
-  const estimate = (currentCost * 100) / utilization
-  return Number.isFinite(estimate) && estimate > 0 ? estimate : null
-}
-
 const openAISevenDayEstimatedTotalCost = computed(() =>
   estimateWindowTotalCost(usageInfo.value?.seven_day)
 )
@@ -982,10 +965,6 @@ interface AntigravityUsageResult {
   resetTime: string | null
 }
 
-// Below this utilization the estimated total cost (cost × 100 / utilization) magnifies small
-// errors in the reported utilization, so it is shown as a rough figure.
-const ESTIMATE_RELIABLE_UTILIZATION = 5
-
 // The real group windows take precedence over the per-model fallback. Account usage carries each
 // window's local stats (monitor snapshots do not), the basis of its estimated total cost.
 const antigravityQuotaGroupBars = computed(() =>
@@ -998,8 +977,7 @@ const antigravityQuotaGroupBars = computed(() =>
     return {
       ...bar,
       estimatedTotalCost,
-      estimateLowConfidence:
-        estimatedTotalCost != null && bar.rawUtilization < ESTIMATE_RELIABLE_UTILIZATION
+      estimateLowConfidence: isEstimateLowConfidence(estimatedTotalCost, bar.rawUtilization)
     }
   })
 )
@@ -1346,8 +1324,7 @@ const grokBarEstimate = (rawUtilization: number, windowStats?: WindowStats | nul
   })
   return {
     estimatedTotalCost,
-    estimateLowConfidence:
-      estimatedTotalCost != null && rawUtilization < ESTIMATE_RELIABLE_UTILIZATION
+    estimateLowConfidence: isEstimateLowConfidence(estimatedTotalCost, rawUtilization)
   }
 }
 

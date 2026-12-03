@@ -310,8 +310,11 @@ func ProvideCNProviderQuotaService(
 	proxyRepo ProxyRepository,
 	httpUpstream HTTPUpstream,
 	cfg *config.Config,
+	usageLogRepo UsageLogRepository,
 ) *CNProviderQuotaService {
-	return NewCNProviderQuotaService(accountRepo, proxyRepo, httpUpstream, cfg)
+	service := NewCNProviderQuotaService(accountRepo, proxyRepo, httpUpstream, cfg)
+	service.SetUsageLogRepo(usageLogRepo)
+	return service
 }
 
 // ProvideCNProviderBalanceService 构造国产供应商余额探测服务。

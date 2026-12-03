@@ -5,13 +5,14 @@ import CNProviderQuotaCell from '../CNProviderQuotaCell.vue'
 import UsageProgressBar from '../UsageProgressBar.vue'
 import type { Account } from '@/types'
 
-const { queryQuota } = vi.hoisted(() => ({
-  queryQuota: vi.fn()
+const { queryQuota, queryQuotaWindowStats } = vi.hoisted(() => ({
+  queryQuota: vi.fn(),
+  queryQuotaWindowStats: vi.fn()
 }))
 
 vi.mock('@/api/admin', () => ({
   adminAPI: {
-    cnProviders: { queryQuota }
+    cnProviders: { queryQuota, queryQuotaWindowStats }
   }
 }))
 
@@ -44,6 +45,7 @@ const account = {
 describe('CNProviderQuotaCell', () => {
   beforeEach(() => {
     queryQuota.mockReset()
+    queryQuotaWindowStats.mockReset()
   })
 
   it('renders tier rows through the shared UsageProgressBar inside the account table cell', async () => {
@@ -183,5 +185,127 @@ describe('CNProviderQuotaCell', () => {
     await flushPromises()
     expect(wrapper.findAllComponents(UsageProgressBar)[0].props('utilization')).toBe(91)
     expect(wrapper.get('[data-test="cn-provider-quota-probe"]').attributes('disabled')).toBeUndefined()
+  })
+
+  // ===== MiniMax 窗口本地用量 + 预计总费用 =====
+  const minimaxAccount = {
+    id: 25,
+    platform: 'minimax',
+    type: 'apikey',
+    credentials: { account_mode: 'coding' },
+    extra: {
+      minimax_5h_used_percent: 7,
+      minimax_weekly_used_percent: 1,
+      minimax_5h_reset_at: '2026-12-03T21:00:00Z',
+      minimax_weekly_reset_at: '2026-12-06T16:00:00Z',
+      minimax_usage_updated_at: new Date().toISOString()
+    }
+  } as Account
+
+  it('shows MiniMax window usage and estimated total cost per tier', async () => {
+    queryQuotaWindowStats.mockResolvedValue({
+      windows: [
+        {
+          window: '5h',
+          start_at: '2026-12-03T16:00:00Z',
+          reset_at: '2026-12-03T21:00:00Z',
+          window_stats: { requests: 12, tokens: 3400, cost: 0.7, standard_cost: 0.7, user_cost: 0.7 }
+        },
+        {
+          window: 'weekly',
+          start_at: '2026-11-29T16:00:00Z',
+          reset_at: '2026-12-06T16:00:00Z',
+          window_stats: { requests: 40, tokens: 91000, cost: 3.1, standard_cost: 3.1, user_cost: 3.1 }
+        }
+      ]
+    })
+
+    const wrapper = mount(CNProviderQuotaCell, { props: { account: minimaxAccount } })
+    await flushPromises()
+
+    expect(queryQuotaWindowStats).toHaveBeenCalledWith(25)
+    expect(queryQuota).not.toHaveBeenCalled()
+
+    const bars = wrapper.findAllComponents(UsageProgressBar)
+    expect(bars).toHaveLength(2)
+    expect(bars[0].props('windowStats')).toEqual({
+      requests: 12, tokens: 3400, cost: 0.7, standard_cost: 0.7, user_cost: 0.7
+    })
+    // 预计总费用 = 窗口费用 ÷ 使用率 × 100：0.7 / 7% = 10，3.1 / 1% = 310。
+    expect(bars[0].props('estimatedTotalCost')).toBeCloseTo(10, 6)
+    expect(bars[0].props('estimatedTotalCostLowConfidence')).toBe(false)
+    expect(bars[1].props('estimatedTotalCost')).toBeCloseTo(310, 6)
+    // 使用率 1% < 5%：误差被放大，标记为仅供参考。
+    expect(bars[1].props('estimatedTotalCostLowConfidence')).toBe(true)
+  })
+
+  it('omits the estimate when a window has no cost or no usage yet', async () => {
+    queryQuotaWindowStats.mockResolvedValue({
+      windows: [
+        { window: '5h', start_at: '2026-12-03T16:00:00Z', window_stats: { requests: 0, tokens: 0, cost: 0 } },
+        { window: 'weekly', start_at: '2026-11-29T16:00:00Z', window_stats: { requests: 4, tokens: 800, cost: 0.2 } }
+      ]
+    })
+
+    const wrapper = mount(CNProviderQuotaCell, { props: { account: {
+      ...minimaxAccount,
+      extra: { ...minimaxAccount.extra, minimax_weekly_used_percent: 0 }
+    } } })
+    await flushPromises()
+
+    const bars = wrapper.findAllComponents(UsageProgressBar)
+    expect(bars[0].props('estimatedTotalCost')).toBeNull()
+    expect(bars[0].props('estimatedTotalCostLowConfidence')).toBe(false)
+    // 使用率 0 时无法外推。
+    expect(bars[1].props('estimatedTotalCost')).toBeNull()
+  })
+
+  it('does not query window usage for other CN providers', async () => {
+    const wrapper = mount(CNProviderQuotaCell, { props: { account } })
+    await flushPromises()
+
+    expect(queryQuotaWindowStats).not.toHaveBeenCalled()
+    const bars = wrapper.findAllComponents(UsageProgressBar)
+    expect(bars[0].props('windowStats')).toBeNull()
+    expect(bars[0].props('estimatedTotalCost')).toBeNull()
+  })
+
+  it('reloads window usage after a successful probe', async () => {
+    queryQuotaWindowStats.mockResolvedValue({ windows: [] })
+    queryQuota.mockResolvedValue({ success: true, tiers: [{ window: '5h', used_percent: 9 }] })
+
+    const wrapper = mount(CNProviderQuotaCell, { props: { account: minimaxAccount } })
+    await flushPromises()
+    expect(queryQuotaWindowStats).toHaveBeenCalledTimes(1)
+
+    await wrapper.get('[data-test="cn-provider-quota-probe"]').trigger('click')
+    await flushPromises()
+    expect(queryQuotaWindowStats).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the quota bars when the window usage query fails', async () => {
+    queryQuotaWindowStats.mockRejectedValue(new Error('boom'))
+
+    const wrapper = mount(CNProviderQuotaCell, { props: { account: minimaxAccount } })
+    await flushPromises()
+
+    const bars = wrapper.findAllComponents(UsageProgressBar)
+    expect(bars.map(bar => bar.props('utilization'))).toEqual([7, 1])
+    expect(bars[0].props('windowStats')).toBeNull()
+    expect(wrapper.text()).not.toContain('boom')
+  })
+
+  it('drops stale window usage when the row switches to another account', async () => {
+    queryQuotaWindowStats.mockResolvedValue({
+      windows: [{ window: '5h', start_at: '2026-12-03T16:00:00Z', window_stats: { requests: 12, tokens: 3400, cost: 0.7 } }]
+    })
+
+    const wrapper = mount(CNProviderQuotaCell, { props: { account: minimaxAccount } })
+    await flushPromises()
+    expect(wrapper.findAllComponents(UsageProgressBar)[0].props('windowStats')).not.toBeNull()
+
+    queryQuotaWindowStats.mockReturnValue(new Promise(() => {}))
+    await wrapper.setProps({ account: { ...minimaxAccount, id: 26 } })
+    expect(wrapper.findAllComponents(UsageProgressBar)[0].props('windowStats')).toBeNull()
   })
 })
