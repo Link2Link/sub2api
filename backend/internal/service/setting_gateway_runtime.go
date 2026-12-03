@@ -89,6 +89,65 @@ const accountSchedulingThresholdsCacheTTL = 60 * time.Second
 const accountSchedulingThresholdsErrorTTL = 5 * time.Second
 const accountSchedulingThresholdsDBTimeout = 5 * time.Second
 
+type cachedBoolSetting struct {
+	value     bool
+	expiresAt int64 // unix nano
+}
+
+const preferSoonestResetCacheTTL = 5 * time.Second
+const preferSoonestResetErrorTTL = 5 * time.Second
+const preferSoonestResetDBTimeout = 2 * time.Second
+
+// IsSchedulingPreferSoonestResetEnabled 查询常规负载调度是否启用「按重置窗口优先（7d 优先 / 5h 回退）」。
+// DB 中显式配置时以 DB 为准，未配置时回退到 config.yaml 中的 gateway.scheduling.prefer_soonest_reset。
+func (s *SettingService) IsSchedulingPreferSoonestResetEnabled(ctx context.Context) bool {
+	fallback := s.defaultSchedulingPreferSoonestReset()
+	if s == nil || s.settingRepo == nil {
+		return fallback
+	}
+	nowNano := time.Now().UnixNano()
+	if cached, ok := s.preferSoonestResetCache.Load().(*cachedBoolSetting); ok && cached != nil && nowNano < cached.expiresAt {
+		return cached.value
+	}
+	result, _, _ := s.preferSoonestResetSF.Do(SettingKeySchedulingPreferSoonestReset, func() (any, error) {
+		if cached, ok := s.preferSoonestResetCache.Load().(*cachedBoolSetting); ok && cached != nil && time.Now().UnixNano() < cached.expiresAt {
+			return cached.value, nil
+		}
+		dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), preferSoonestResetDBTimeout)
+		defer cancel()
+		raw, err := s.settingRepo.GetValue(dbCtx, SettingKeySchedulingPreferSoonestReset)
+		if err != nil {
+			if errors.Is(err, ErrSettingNotFound) {
+				s.preferSoonestResetCache.Store(&cachedBoolSetting{
+					value:     fallback,
+					expiresAt: time.Now().Add(preferSoonestResetCacheTTL).UnixNano(),
+				})
+				return fallback, nil
+			}
+			slog.Warn("failed to get scheduling_prefer_soonest_reset setting, falling back to config default", "error", err)
+			s.preferSoonestResetCache.Store(&cachedBoolSetting{
+				value:     fallback,
+				expiresAt: time.Now().Add(preferSoonestResetErrorTTL).UnixNano(),
+			})
+			return fallback, nil
+		}
+		trimmed := strings.TrimSpace(raw)
+		val := fallback
+		if trimmed != "" {
+			val = strings.EqualFold(trimmed, "true")
+		}
+		s.preferSoonestResetCache.Store(&cachedBoolSetting{
+			value:     val,
+			expiresAt: time.Now().Add(preferSoonestResetCacheTTL).UnixNano(),
+		})
+		return val, nil
+	})
+	if val, ok := result.(bool); ok {
+		return val
+	}
+	return fallback
+}
+
 // cachedAntigravityUserAgentVersion 缓存 Antigravity UA 版本号（进程内缓存，60s TTL）
 type cachedAntigravityUserAgentVersion struct {
 	version   string

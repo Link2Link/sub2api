@@ -237,6 +237,7 @@ func (s *SettingService) InitializeDefaultSettings(ctx context.Context) error {
 
 		// 分组隔离（默认不允许未分组 Key 调度）
 		SettingKeyAllowUngroupedKeyScheduling:                        "false",
+		SettingKeySchedulingPreferSoonestReset:                       strconv.FormatBool(s.defaultSchedulingPreferSoonestReset()),
 		SettingKeyOpenAILowUpstreamRatePriorityEnabled:               "false",
 		SettingKeyOpenAIOAuthSchedulingRateMultiplier:                "1",
 		SettingKeyEnableAnthropicCacheTTL1hInjection:                 "false",
@@ -858,6 +859,11 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 
 	// 分组隔离
 	result.AllowUngroupedKeyScheduling = settings[SettingKeyAllowUngroupedKeyScheduling] == "true"
+	if v, ok := settings[SettingKeySchedulingPreferSoonestReset]; ok && v != "" {
+		result.SchedulingPreferSoonestReset = v == "true"
+	} else {
+		result.SchedulingPreferSoonestReset = s.defaultSchedulingPreferSoonestReset()
+	}
 
 	// Gateway forwarding behavior (defaults: fingerprint=true, metadata_passthrough=false,
 	// cch_signing=false, claude_oauth_system_prompt_injection=true)

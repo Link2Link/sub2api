@@ -1577,6 +1577,54 @@ func TestOpenAISelectAccountWithLoadAwareness_PreferNeverUsed(t *testing.T) {
 	}
 }
 
+func TestOpenAISelectAccountWithLoadAwareness_PreferSoonest7dReset(t *testing.T) {
+	groupID := int64(1)
+	now := time.Now().Truncate(time.Second)
+	repo := stubOpenAIAccountRepo{
+		accounts: []Account{
+			{
+				ID: 1, Platform: PlatformOpenAI, Status: StatusActive, Schedulable: true, Concurrency: 5, Priority: 1,
+				Extra: map[string]any{
+					"codex_5h_reset_at": now.Add(15 * time.Minute).Format(time.RFC3339),
+					"codex_7d_reset_at": now.Add(5 * 24 * time.Hour).Format(time.RFC3339),
+				},
+			},
+			{
+				ID: 2, Platform: PlatformOpenAI, Status: StatusActive, Schedulable: true, Concurrency: 5, Priority: 1,
+				Extra: map[string]any{
+					"codex_5h_reset_at": now.Add(4 * time.Hour).Format(time.RFC3339),
+					"codex_7d_reset_at": now.Add(12 * time.Hour).Format(time.RFC3339),
+				},
+			},
+		},
+	}
+	concurrencyCache := stubConcurrencyCache{
+		loadMap: map[int64]*AccountLoadInfo{
+			1: {AccountID: 1, LoadRate: 0},
+			2: {AccountID: 2, LoadRate: 50},
+		},
+	}
+
+	cfg := &config.Config{}
+	cfg.Gateway.Scheduling.LoadBatchEnabled = true
+	cfg.Gateway.Scheduling.PreferSoonestReset = true
+
+	svc := &OpenAIGatewayService{
+		cfg:                cfg,
+		accountRepo:        repo,
+		cache:              &stubGatewayCache{},
+		concurrencyService: NewConcurrencyService(concurrencyCache),
+	}
+
+	selection, err := svc.SelectAccountWithLoadAwareness(context.Background(), &groupID, "", "gpt-4", nil)
+	if err != nil {
+		t.Fatalf("SelectAccountWithLoadAwareness error: %v", err)
+	}
+	if selection == nil || selection.Account == nil || selection.Account.ID != 2 {
+		t.Fatalf("expected account 2 (soonest 7d reset), got %v", selection)
+	}
+}
+
 func TestOpenAIStreamingTimeout(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	cfg := &config.Config{

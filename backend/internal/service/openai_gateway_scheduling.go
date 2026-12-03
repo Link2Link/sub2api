@@ -1342,26 +1342,73 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 			return nil, false, nil
 		}
 
-		sort.SliceStable(available, func(i, j int) bool {
-			a, b := available[i], available[j]
-			if a.account.Priority != b.account.Priority {
-				return a.account.Priority < b.account.Priority
+		if s.isPreferSoonestResetEnabled(ctx, cfg) {
+			now := time.Now()
+			// 按 Priority 档位分别判断该档位内是否存在活跃 7d 窗口：
+			// 同一优先级内只要有账号存在 7d 窗口，该优先级就按 7d 重置时间比较，
+			// 避免高优先级账号的 7d 窗口影响到只有 5h 窗口的低优先级档位。
+			priorityUses7d := make(map[int]bool)
+			for _, item := range available {
+				if _, ok := accountSevenDayResetWindowEnd(item.account, now); ok {
+					priorityUses7d[item.account.Priority] = true
+				}
 			}
-			if a.loadInfo.LoadRate != b.loadInfo.LoadRate {
-				return a.loadInfo.LoadRate < b.loadInfo.LoadRate
+			resetEnd := func(acc *Account) (time.Time, bool) {
+				if priorityUses7d[acc.Priority] {
+					return accountSevenDayResetWindowEnd(acc, now)
+				}
+				return openAISchedulingResetWindowEnd(acc, now)
 			}
-			switch {
-			case a.account.LastUsedAt == nil && b.account.LastUsedAt != nil:
-				return true
-			case a.account.LastUsedAt != nil && b.account.LastUsedAt == nil:
-				return false
-			case a.account.LastUsedAt == nil && b.account.LastUsedAt == nil:
-				return false
-			default:
-				return a.account.LastUsedAt.Before(*b.account.LastUsedAt)
-			}
-		})
-		shuffleWithinSortGroups(available)
+			sort.SliceStable(available, func(i, j int) bool {
+				a, b := available[i], available[j]
+				if a.account.Priority != b.account.Priority {
+					return a.account.Priority < b.account.Priority
+				}
+				endA, okA := resetEnd(a.account)
+				endB, okB := resetEnd(b.account)
+				if okA != okB {
+					return okA
+				}
+				if okA && !endA.Equal(endB) {
+					return endA.Before(endB)
+				}
+				if a.loadInfo.LoadRate != b.loadInfo.LoadRate {
+					return a.loadInfo.LoadRate < b.loadInfo.LoadRate
+				}
+				switch {
+				case a.account.LastUsedAt == nil && b.account.LastUsedAt != nil:
+					return true
+				case a.account.LastUsedAt != nil && b.account.LastUsedAt == nil:
+					return false
+				case a.account.LastUsedAt == nil && b.account.LastUsedAt == nil:
+					return false
+				default:
+					return a.account.LastUsedAt.Before(*b.account.LastUsedAt)
+				}
+			})
+			shuffleWithinResetSortGroups(available, resetEnd)
+		} else {
+			sort.SliceStable(available, func(i, j int) bool {
+				a, b := available[i], available[j]
+				if a.account.Priority != b.account.Priority {
+					return a.account.Priority < b.account.Priority
+				}
+				if a.loadInfo.LoadRate != b.loadInfo.LoadRate {
+					return a.loadInfo.LoadRate < b.loadInfo.LoadRate
+				}
+				switch {
+				case a.account.LastUsedAt == nil && b.account.LastUsedAt != nil:
+					return true
+				case a.account.LastUsedAt != nil && b.account.LastUsedAt == nil:
+					return false
+				case a.account.LastUsedAt == nil && b.account.LastUsedAt == nil:
+					return false
+				default:
+					return a.account.LastUsedAt.Before(*b.account.LastUsedAt)
+				}
+			})
+			shuffleWithinSortGroups(available)
+		}
 		if rateOrder.enabled {
 			sort.SliceStable(available, func(i, j int) bool {
 				return rateOrder.compare(available[i].account, available[j].account) < 0
@@ -1752,6 +1799,16 @@ func markStickySessionHit(selection *AccountSelectionResult, hit bool) *AccountS
 		selection.stickySessionHit = true
 	}
 	return selection
+}
+
+func (s *OpenAIGatewayService) isPreferSoonestResetEnabled(ctx context.Context, cfg config.GatewaySchedulingConfig) bool {
+	if s != nil && s.settingService != nil {
+		return s.settingService.IsSchedulingPreferSoonestResetEnabled(ctx)
+	}
+	if s != nil && s.rateLimitService != nil && s.rateLimitService.settingService != nil {
+		return s.rateLimitService.settingService.IsSchedulingPreferSoonestResetEnabled(ctx)
+	}
+	return cfg.PreferSoonestReset
 }
 
 func (s *OpenAIGatewayService) schedulingConfig() config.GatewaySchedulingConfig {

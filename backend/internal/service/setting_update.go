@@ -464,6 +464,7 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 
 	// 分组隔离
 	updates[SettingKeyAllowUngroupedKeyScheduling] = strconv.FormatBool(settings.AllowUngroupedKeyScheduling)
+	updates[SettingKeySchedulingPreferSoonestReset] = strconv.FormatBool(settings.SchedulingPreferSoonestReset)
 
 	// Backend Mode
 	updates[SettingKeyBackendModeEnabled] = strconv.FormatBool(settings.BackendModeEnabled)
@@ -787,6 +788,11 @@ func (s *SettingService) refreshCachedSettings(settings *SystemSettings) {
 			expiresAt: 0,
 		})
 	}
+	s.preferSoonestResetSF.Forget(SettingKeySchedulingPreferSoonestReset)
+	s.preferSoonestResetCache.Store(&cachedBoolSetting{
+		value:     settings.SchedulingPreferSoonestReset,
+		expiresAt: time.Now().Add(preferSoonestResetCacheTTL).UnixNano(),
+	})
 	accountSchedulingThresholdsSF.Forget(SettingKeyAccountSchedulingThresholds)
 	if settings.AccountSchedulingThresholds != nil {
 		normalizedThresholds, err := validateAndNormalizeAccountSchedulingThresholds(settings.AccountSchedulingThresholds)
@@ -820,6 +826,10 @@ func (s *SettingService) refreshCachedSettings(settings *SystemSettings) {
 
 func (s *SettingService) defaultRewriteMessageCacheControl() bool {
 	return false
+}
+
+func (s *SettingService) defaultSchedulingPreferSoonestReset() bool {
+	return s != nil && s.cfg != nil && s.cfg.Gateway.Scheduling.PreferSoonestReset
 }
 
 func (s *SettingService) validateDefaultSubscriptionGroups(ctx context.Context, items []DefaultSubscriptionSetting) error {

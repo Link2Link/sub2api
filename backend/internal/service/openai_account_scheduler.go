@@ -944,14 +944,22 @@ func (s *defaultOpenAIAccountScheduler) buildOpenAIAccountLoadPlan(
 		}
 	}
 
-	// Reset 因子（use-it-or-lose-it）：优先读取 Codex 5h 重置时间，回退到会话窗口。
+	// Reset 因子（use-it-or-lose-it）：优先读取 7d 重置时间，若不存在活跃 7d 窗口再回退
+	// 到 5h 重置时间 / 会话窗口。
 	// 剩余时间越短 → 因子越接近 1（越早重置越优先用尽）。无活跃窗口的账号因子为 0。
 	// 仅在 weights.Reset > 0 时计算，默认关闭不影响原有行为。
 	minResetRemaining, maxResetRemaining := 0.0, 0.0
 	hasResetSample := false
+	useSevenDayReset := false
 	if weights.Reset > 0 {
 		for _, candidate := range candidates {
-			end, ok := openAISchedulingResetWindowEnd(candidate.account, now)
+			if _, ok := openAISchedulingSevenDayResetWindowEnd(candidate.account, now); ok {
+				useSevenDayReset = true
+				break
+			}
+		}
+		for _, candidate := range candidates {
+			end, ok := openAISchedulingResetWindowEndForMode(candidate.account, now, useSevenDayReset)
 			if !ok {
 				continue
 			}
@@ -985,7 +993,7 @@ func (s *defaultOpenAIAccountScheduler) buildOpenAIAccountLoadPlan(
 		}
 		resetFactor := 0.0
 		if weights.Reset > 0 && hasResetSample {
-			if end, ok := openAISchedulingResetWindowEnd(item.account, now); ok {
+			if end, ok := openAISchedulingResetWindowEndForMode(item.account, now, useSevenDayReset); ok {
 				if maxResetRemaining > minResetRemaining {
 					resetFactor = 1 - clamp01((end.Sub(now).Seconds()-minResetRemaining)/(maxResetRemaining-minResetRemaining))
 				} else {
@@ -2838,9 +2846,16 @@ func buildOpenAIAccountSchedulerScoreSnapshot(
 		}
 		upstreamCostFactors = openAIUpstreamCostFactors(accounts, now, oauthSchedulingRateMultiplier)
 	}
+	useSevenDayReset := false
 	if weights.Reset > 0 {
 		for _, candidate := range candidates {
-			end, ok := openAISchedulingResetWindowEnd(candidate.account, now)
+			if _, ok := openAISchedulingSevenDayResetWindowEnd(candidate.account, now); ok {
+				useSevenDayReset = true
+				break
+			}
+		}
+		for _, candidate := range candidates {
+			end, ok := openAISchedulingResetWindowEndForMode(candidate.account, now, useSevenDayReset)
 			if !ok {
 				continue
 			}
@@ -2871,7 +2886,7 @@ func buildOpenAIAccountSchedulerScoreSnapshot(
 		ttftFactor := 0.5
 		resetFactor := 0.0
 		if weights.Reset > 0 && hasResetSample {
-			if end, ok := openAISchedulingResetWindowEnd(candidate.account, now); ok {
+			if end, ok := openAISchedulingResetWindowEndForMode(candidate.account, now, useSevenDayReset); ok {
 				if maxResetRemaining > minResetRemaining {
 					resetFactor = 1 - clamp01((end.Sub(now).Seconds()-minResetRemaining)/(maxResetRemaining-minResetRemaining))
 				} else {
@@ -3138,9 +3153,29 @@ func openAICanonicalQuotaWindows(extra map[string]any, now time.Time) (window5h,
 	return window5h, window7d
 }
 
+func openAISchedulingSevenDayResetWindowEnd(account *Account, now time.Time) (time.Time, bool) {
+	if account == nil {
+		return time.Time{}, false
+	}
+	if end, ok := openAICodexWindowResetAt(account.Extra, "7d"); ok && now.Before(end) {
+		return end, true
+	}
+	return time.Time{}, false
+}
+
+func openAISchedulingResetWindowEndForMode(account *Account, now time.Time, useSevenDay bool) (time.Time, bool) {
+	if useSevenDay {
+		return openAISchedulingSevenDayResetWindowEnd(account, now)
+	}
+	return openAISchedulingResetWindowEnd(account, now)
+}
+
 func openAISchedulingResetWindowEnd(account *Account, now time.Time) (time.Time, bool) {
 	if account == nil {
 		return time.Time{}, false
+	}
+	if end, ok := openAISchedulingSevenDayResetWindowEnd(account, now); ok {
+		return end, true
 	}
 	if end, ok := openAICodexWindowResetAt(account.Extra, "5h"); ok && now.Before(end) {
 		return end, true

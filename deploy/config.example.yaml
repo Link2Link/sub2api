@@ -611,9 +611,10 @@ gateway:
     # Fallback max waiting queue size
     # 兜底最大排队长度
     fallback_max_waiting: 100
-    # Prefer the account whose session window resets soonest (use-it-or-lose-it).
-    # 负载感知选择时优先用尽「会话窗口最早重置」的账号；false 保持
-    # 原有「优先级 → 负载率 → LRU」行为（默认）。
+    # Prefer the account whose quota window resets soonest (use-it-or-lose-it):
+    # uses the active 7d reset window when present, falling back to the 5h session window.
+    # 负载感知选择时优先用尽「重置窗口最早」的账号（有活跃 7d 窗口时优先按 7d 重置时间排序，
+    # 否则回退到 5h 会话窗口）；false 保持原有「优先级 → 负载率 → LRU」行为（默认）。
     prefer_soonest_reset: false
     # Enable batch load calculation for scheduling
     # 启用调度批量负载计算

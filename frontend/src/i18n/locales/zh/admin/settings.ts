@@ -481,6 +481,8 @@ export default {
         description: '控制 API Key 的调度行为',
         allowUngroupedKey: '允许未分组 Key 调度',
         allowUngroupedKeyHint: '关闭后，未分配到任何分组的 API Key 将无法发起请求（返回 403）。建议保持关闭以确保所有 Key 都归属明确的分组。',
+        preferSoonestReset: '按重置窗口优先（7d 优先 / 5h 回退）',
+        preferSoonestResetHint: '开启后，常规负载调度在同优先级账号间优先调度距离重置最近的账号：存在活跃 7d 窗口时优先按 7d 重置时间比较，否则回退到 5h 会话窗口。',
         accountSchedulingThresholdsTitle: '平台账号自动停调阈值',
         accountSchedulingThresholdsDescription: '当账号当前原生用量窗口（OpenAI Codex/Anthropic 会话，或 Grok 请求/Token 利用率）达到该百分比时，Sub2API 会临时将其移出调度，直到窗口重置。填 100 表示禁用。',
         accountSchedulingThresholdsGlobalHint: '系统级默认值，作用于该平台全部账号。可在账号编辑页对单个账号覆盖。',

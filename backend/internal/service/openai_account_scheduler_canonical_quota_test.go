@@ -136,6 +136,61 @@ func TestOpenAISchedulingResetWindowEnd(t *testing.T) {
 	end, ok = openAISchedulingResetWindowEnd(account, now)
 	require.True(t, ok)
 	require.Equal(t, sessionEnd, end)
+
+	// 存在尚未过期的 7d 重置时间时优先于 5h 与 SessionWindowEnd
+	sevenDayEnd := now.Add(48 * time.Hour)
+	account.Extra["codex_5h_reset_at"] = now.Add(20 * time.Minute).Format(time.RFC3339)
+	account.Extra["codex_7d_reset_at"] = sevenDayEnd.Format(time.RFC3339)
+	end, ok = openAISchedulingResetWindowEnd(account, now)
+	require.True(t, ok)
+	require.Equal(t, sevenDayEnd, end)
+
+	// 7d 已过期则回退到 5h
+	account.Extra["codex_7d_reset_at"] = now.Add(-time.Minute).Format(time.RFC3339)
+	end, ok = openAISchedulingResetWindowEnd(account, now)
+	require.True(t, ok)
+	require.Equal(t, now.Add(20*time.Minute), end)
+
 	_, ok = openAISchedulingResetWindowEnd(nil, now)
 	require.False(t, ok)
+}
+
+func TestOpenAISchedulerResetScorePrefers7dOver5hAndMatchesSnapshot(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	scheduler := openAIResetTestScheduler(2.0)
+	accounts := []*Account{
+		{
+			// 5h 更早，但 7d 更晚
+			ID: 1,
+			Extra: map[string]any{
+				"codex_5h_reset_at": now.Add(10 * time.Minute).Format(time.RFC3339),
+				"codex_7d_reset_at": now.Add(5 * 24 * time.Hour).Format(time.RFC3339),
+			},
+		},
+		{
+			// 5h 更晚，但 7d 更早 → 应获得更高分
+			ID: 2,
+			Extra: map[string]any{
+				"codex_5h_reset_at": now.Add(4 * time.Hour).Format(time.RFC3339),
+				"codex_7d_reset_at": now.Add(12 * time.Hour).Format(time.RFC3339),
+			},
+		},
+		{
+			// 只有 5h 窗口（无 7d）→ 在存在 7d 窗口的候选池中 resetFactor 应为 0，不能盖过有 7d 的账号
+			ID: 3,
+			Extra: map[string]any{
+				"codex_5h_reset_at": now.Add(5 * time.Minute).Format(time.RFC3339),
+			},
+		},
+	}
+
+	plan := scheduler.buildOpenAIAccountLoadPlan(context.Background(), OpenAIAccountScheduleRequest{}, accounts, nil)
+	scores := openAIPlanScores(plan)
+	require.Greater(t, scores[2], scores[1], "距离 7d 重置更近的账号得分更高")
+	require.Greater(t, scores[2], scores[3], "仅有 5h 窗口的账号不应在存在 7d 窗口时排在 7d 账号前面")
+
+	snapshots := buildOpenAIAccountSchedulerScoreSnapshot(accounts, nil, scheduler.service.openAIWSSchedulerWeights(), false, floatPtr(defaultOpenAIOAuthSchedulingRateMultiplier))
+	for _, account := range accounts {
+		require.InDelta(t, scores[account.ID], snapshots[account.ID].BaseScore, 1e-6)
+	}
 }

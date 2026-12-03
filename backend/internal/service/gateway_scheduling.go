@@ -736,11 +736,12 @@ func (s *GatewayService) SelectAccountWithLoadAwareness(ctx context.Context, gro
 		}
 
 		// 分层过滤选择：优先级 →（可选）最早重置 → 负载率 → LRU
+		preferSoonestReset := s.isPreferSoonestResetEnabled(ctx, cfg)
 		for len(available) > 0 {
 			// 1. 取优先级最小的集合
 			candidates := filterByMinPriority(available)
-			// 2. （可选）use-it-or-lose-it：优先选用会话窗口最早重置的账号
-			if cfg.PreferSoonestReset {
+			// 2. （可选）use-it-or-lose-it：优先选用重置窗口最早的账号（7d 优先 / 5h 回退）
+			if preferSoonestReset {
 				candidates = filterBySoonestReset(candidates)
 			}
 			// 3. 取负载率最低的集合
@@ -817,6 +818,13 @@ func (s *GatewayService) tryAcquireByLegacyOrder(ctx context.Context, candidates
 	}
 
 	return nil, false, nil
+}
+
+func (s *GatewayService) isPreferSoonestResetEnabled(ctx context.Context, cfg config.GatewaySchedulingConfig) bool {
+	if s != nil && s.settingService != nil {
+		return s.settingService.IsSchedulingPreferSoonestResetEnabled(ctx)
+	}
+	return cfg.PreferSoonestReset
 }
 
 func (s *GatewayService) schedulingConfig() config.GatewaySchedulingConfig {
@@ -1619,23 +1627,75 @@ func filterByMinLoadRate(accounts []accountWithLoad) []accountWithLoad {
 	return result
 }
 
-// filterBySoonestReset 过滤出「会话窗口最早重置」的账号集合（use-it-or-lose-it）。
-// 仅保留拥有未来重置时间（SessionWindowEnd 在当前时间之后）且最早的账号；
+// accountSoonestResetWindowEnd 返回账号用于「最早重置优先」调度的窗口重置时间。
+// 若账号存在尚未过期的 7d 窗口重置时间，优先返回 7d 重置时间（按 7d 窗口比较）；
+// 否则回退到尚未过期的 5h 会话窗口重置时间（SessionWindowEnd）。
+func accountSoonestResetWindowEnd(account *Account, now time.Time) (time.Time, bool) {
+	if account == nil {
+		return time.Time{}, false
+	}
+	if len(account.Extra) > 0 {
+		// 优先读取 7d 窗口重置时间：Anthropic（passive_usage_7d_reset）与 OpenAI Codex（codex_7d_reset_*）。
+		if end := parseSchedulingResetAt(account.Extra["passive_usage_7d_reset"]); end != nil && now.Before(*end) {
+			return *end, true
+		}
+		if end, ok := openAICodexWindowResetAt(account.Extra, "7d"); ok && now.Before(end) {
+			return end, true
+		}
+	}
+	if end := account.SessionWindowEnd; end != nil && now.Before(*end) {
+		return *end, true
+	}
+	return time.Time{}, false
+}
+
+// filterBySoonestReset 过滤出「重置窗口最早」的账号集合（use-it-or-lose-it）。
+// 优先以尚未过期的 7d 重置窗口为依据（存在任一拥有活跃 7d 窗口的账号时，仅在 7d 窗口中
+// 选出最早重置的账号，避免把 5h 时间戳与 7d 时间戳混比）；若候选均无活跃 7d 窗口，则回退
+// 到尚未过期的 5h 会话窗口（SessionWindowEnd）。
 // 窗口为空或已过期的账号视为无活跃窗口、优先级最低。
 // 当所有账号都没有活跃窗口时，返回原集合（不改变后续 LRU 选择）。
 func filterBySoonestReset(accounts []accountWithLoad) []accountWithLoad {
+	return filterBySoonestResetAt(accounts, time.Now())
+}
+
+func filterBySoonestResetAt(accounts []accountWithLoad, now time.Time) []accountWithLoad {
 	if len(accounts) <= 1 {
 		return accounts
 	}
-	now := time.Now()
+
+	// 1. 优先按 7d 重置窗口筛选（若同优先级内存在任一拥有活跃 7d 窗口的账号）
+	var min7d *time.Time
+	for _, acc := range accounts {
+		end, ok := accountSevenDayResetWindowEnd(acc.account, now)
+		if !ok {
+			continue
+		}
+		if min7d == nil || end.Before(*min7d) {
+			t := end
+			min7d = &t
+		}
+	}
+	if min7d != nil {
+		result := make([]accountWithLoad, 0, len(accounts))
+		for _, acc := range accounts {
+			if end, ok := accountSevenDayResetWindowEnd(acc.account, now); ok && end.Equal(*min7d) {
+				result = append(result, acc)
+			}
+		}
+		return result
+	}
+
+	// 2. 无任何活跃 7d 窗口时，回退到 5h 会话窗口（SessionWindowEnd）
 	var minEnd *time.Time
 	for _, acc := range accounts {
-		end := acc.account.SessionWindowEnd
-		if end == nil || !now.Before(*end) {
+		end, ok := accountSoonestResetWindowEnd(acc.account, now)
+		if !ok {
 			continue
 		}
 		if minEnd == nil || end.Before(*minEnd) {
-			minEnd = end
+			t := end
+			minEnd = &t
 		}
 	}
 	if minEnd == nil {
@@ -1644,12 +1704,24 @@ func filterBySoonestReset(accounts []accountWithLoad) []accountWithLoad {
 	}
 	result := make([]accountWithLoad, 0, len(accounts))
 	for _, acc := range accounts {
-		end := acc.account.SessionWindowEnd
-		if end != nil && now.Before(*end) && end.Equal(*minEnd) {
+		if end, ok := accountSoonestResetWindowEnd(acc.account, now); ok && end.Equal(*minEnd) {
 			result = append(result, acc)
 		}
 	}
 	return result
+}
+
+func accountSevenDayResetWindowEnd(account *Account, now time.Time) (time.Time, bool) {
+	if account == nil || len(account.Extra) == 0 {
+		return time.Time{}, false
+	}
+	if end := parseSchedulingResetAt(account.Extra["passive_usage_7d_reset"]); end != nil && now.Before(*end) {
+		return *end, true
+	}
+	if end, ok := openAICodexWindowResetAt(account.Extra, "7d"); ok && now.Before(end) {
+		return end, true
+	}
+	return time.Time{}, false
 }
 
 // selectByLRU 从集合中选择最久未用的账号
@@ -1745,6 +1817,37 @@ func shuffleWithinSortGroups(accounts []accountWithLoad) {
 	for i < len(accounts) {
 		j := i + 1
 		for j < len(accounts) && sameAccountWithLoadGroup(accounts[i], accounts[j]) {
+			j++
+		}
+		if j-i > 1 {
+			mathrand.Shuffle(j-i, func(a, b int) {
+				accounts[i+a], accounts[i+b] = accounts[i+b], accounts[i+a]
+			})
+		}
+		i = j
+	}
+}
+
+// shuffleWithinResetSortGroups 对按 (Priority, ResetEnd, LoadRate, LastUsedAt) 排序后的切片做组内随机打乱。
+func shuffleWithinResetSortGroups(accounts []accountWithLoad, resetEnd func(*Account) (time.Time, bool)) {
+	if len(accounts) <= 1 {
+		return
+	}
+	sameReset := func(a, b *Account) bool {
+		endA, okA := resetEnd(a)
+		endB, okB := resetEnd(b)
+		if okA != okB {
+			return false
+		}
+		if !okA {
+			return true
+		}
+		return endA.Equal(endB)
+	}
+	i := 0
+	for i < len(accounts) {
+		j := i + 1
+		for j < len(accounts) && sameAccountWithLoadGroup(accounts[i], accounts[j]) && sameReset(accounts[i].account, accounts[j].account) {
 			j++
 		}
 		if j-i > 1 {

@@ -1470,7 +1470,7 @@ type GatewayOpenAIWSSchedulerScoreWeights struct {
 	Queue     float64 `mapstructure:"queue"`
 	ErrorRate float64 `mapstructure:"error_rate"`
 	TTFT      float64 `mapstructure:"ttft"`
-	// Reset 倾向「会话窗口最早重置」的账号（use-it-or-lose-it）。
+	// Reset 倾向「重置窗口最早」的账号（use-it-or-lose-it）：存在活跃 7d 重置窗口时优先按 7d 重置时间比较，否则回退到 5h/会话窗口。
 	// >0 时，剩余重置时间越短的账号得分越高，从而被优先用尽。默认 0（关闭，不改变原有行为）。
 	Reset float64 `mapstructure:"reset"`
 	// QuotaHeadroom 倾向 7d 剩余额度更健康的账号；默认 0（关闭，不改变原有行为）。
@@ -1600,8 +1600,9 @@ type GatewaySchedulingConfig struct {
 	// 兜底层账户选择策略: "last_used"(按最后使用时间排序，默认) 或 "random"(随机)
 	FallbackSelectionMode string `mapstructure:"fallback_selection_mode"`
 
-	// PreferSoonestReset 开启后，负载感知选择会优先选用「会话窗口最早重置」的账号
-	// （use-it-or-lose-it：先用尽即将重置的账号，保留重置时间还很久的账号）。
+	// PreferSoonestReset 开启后，负载感知选择会优先选用「重置窗口最早」的账号
+	// （use-it-or-lose-it：存在活跃 7d 重置窗口时优先以 7d 重置窗口为依据，否则回退到 5h 会话窗口；
+	// 先用尽即将重置的账号，保留重置时间还很久的账号）。
 	// 默认 false，保持原有「优先级 → 负载率 → LRU」行为不变。
 	PreferSoonestReset bool `mapstructure:"prefer_soonest_reset"`
 
