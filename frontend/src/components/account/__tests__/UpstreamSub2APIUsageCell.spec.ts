@@ -155,4 +155,57 @@ describe('UpstreamSub2APIUsageCell', () => {
     await flushPromises()
     expect(probeUpstreamUsage).toHaveBeenCalledTimes(2)
   })
+
+  it('renders upstream pool account 5h/7d subscription windows and hides wallet balance noise', async () => {
+    const account = makeAccount(103, {
+      status: 'ok',
+      last_attempt_at: '2026-07-13T10:00:00Z',
+      next_probe_at: '2026-07-13T10:30:00Z',
+      data: {
+        object: 'sub2api.key_billing',
+        schema_version: 1,
+        billing_scope: 'token',
+        group_id: 12,
+        group_rate_multiplier: 1,
+        resolved_rate_multiplier: 1,
+        peak_rate_enabled: false,
+        effective_rate_multiplier: 1,
+        observed_at: '2026-07-13T10:00:00Z'
+      },
+      usage: {
+        mode: 'unrestricted',
+        plan_name: '钱包余额',
+        balance: 999999999,
+        remaining: 999999999,
+        fetched_at: '2026-07-13T10:00:00Z',
+        pool_group_id: 12,
+        pool_accounts: [
+          {
+            account_id: 501,
+            name: 'wangxc120@gmail.com',
+            platform: 'anthropic',
+            type: 'oauth',
+            status: 'active',
+            schedulable: true,
+            five_hour: { utilization: 32.5, resets_at: '2026-07-13T15:00:00Z' },
+            seven_day: { utilization: 64, resets_at: '2026-07-18T00:00:00Z' },
+            seven_day_sonnet: { utilization: 18, resets_at: '2026-07-18T00:00:00Z' }
+          }
+        ]
+      }
+    })
+    account.name = 'wangxc120@gmail.com'
+
+    const wrapper = mount(UpstreamSub2APIUsageCell, {
+      props: { account },
+      global: { stubs: { UsageProgressBar: true } }
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="upstream-sub2api-pool-accounts"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="upstream-sub2api-balance"]').exists()).toBe(false)
+    const bars = wrapper.findAll('usage-progress-bar-stub')
+    expect(bars.map((b) => b.attributes('label'))).toEqual(['5h', '7d', '7d S'])
+    expect(bars.map((b) => b.attributes('utilization'))).toEqual(['32.5', '64', '18'])
+  })
 })

@@ -506,6 +506,27 @@ export default {
         saved: 'Upstream rate auto detection settings saved',
         saveFailed: 'Failed to save upstream rate auto detection settings'
       },
+      upstreamSub2APISites: {
+        title: 'Upstream Sub2API Site Admin Keys',
+        description: 'Configure one read-only Admin Access Key per upstream Sub2API site (requiring only accounts.read and accounts.usage.read) to display 5h/7d subscription windows of upstream pool accounts directly on the Accounts page.',
+        empty: 'No upstream Sub2API sites configured yet. Once added, API key accounts pointing to that site will fetch upstream pool account subscription windows on refresh or scheduled probe.',
+        baseUrlLabel: 'Upstream Site URL',
+        baseUrlPlaceholder: 'https://vps2.example.com',
+        nameLabel: 'Label (optional)',
+        namePlaceholder: 'e.g. VPS2 Primary',
+        adminKeyLabel: 'Read-only Admin Access Key',
+        adminKeyPlaceholder: 'adm_sc_... (created in upstream Security → Admin Access Keys)',
+        adminKeyEditPlaceholder: 'Leave empty to keep the currently saved encrypted key',
+        adminKeyHint: 'Stored encrypted with AES-GCM. Grant only accounts.read and accounts.usage.read on the upstream site and optionally restrict allowed IPs.',
+        keyConfigured: 'Key configured',
+        keyMissing: 'Key missing',
+        addSite: 'Add Site',
+        updateSite: 'Update Site',
+        saved: 'Upstream site admin key saved',
+        saveFailed: 'Failed to save upstream site admin key',
+        deleted: 'Upstream site configuration deleted',
+        deleteFailed: 'Failed to delete upstream site configuration'
+      },
       ollamaCloudUsage: {
         title: 'Ollama Cloud Usage Refresh',
         description: 'Refresh official Ollama settings-page usage driven by model requests for individually opted-in accounts. Disabled by default. Idle accounts are not polled.',

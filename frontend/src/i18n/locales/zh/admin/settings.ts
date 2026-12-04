@@ -499,6 +499,27 @@ export default {
         saved: '上游倍率自动探测设置已保存',
         saveFailed: '保存上游倍率自动探测设置失败'
       },
+      upstreamSub2APISites: {
+        title: '上游 Sub2API 站点管理密钥',
+        description: '按上游 Sub2API 站点地址统一配置一次只读管理员访问密钥（仅需 accounts.read 与 accounts.usage.read 权限），即可在账号管理页自动显示上游账号池内各订阅账号的 5h/7d 用量窗口。',
+        empty: '尚未配置任何上游 Sub2API 站点。添加后，对应站点的 API Key 账号点击「查询」或定时探测时将自动拉取上游账号订阅用量。',
+        baseUrlLabel: '上游站点地址',
+        baseUrlPlaceholder: 'https://vps2.example.com',
+        nameLabel: '备注名称（可选）',
+        namePlaceholder: '例如：VPS2 主站',
+        adminKeyLabel: '只读管理员访问密钥（Admin Key）',
+        adminKeyPlaceholder: 'adm_sc_...（在上游「安全设置 → 管理员访问密钥」中创建）',
+        adminKeyEditPlaceholder: '留空则保留当前已加密保存的密钥',
+        adminKeyHint: '密钥采用 AES-GCM 加密存储；建议在上游仅授予 accounts.read 与 accounts.usage.read 权限，并可限制来源 IP。',
+        keyConfigured: '已配置密钥',
+        keyMissing: '未配置密钥',
+        addSite: '添加站点',
+        updateSite: '更新站点',
+        saved: '上游站点管理密钥已保存',
+        saveFailed: '保存上游站点管理密钥失败',
+        deleted: '上游站点配置已删除',
+        deleteFailed: '删除上游站点配置失败'
+      },
       ollamaCloudUsage: {
         title: 'Ollama Cloud 用量刷新',
         description: '在模型请求驱动下刷新账号在 Ollama 官方设置页展示的用量；默认关闭。无新请求时不会自动抓取。',

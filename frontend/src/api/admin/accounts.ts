@@ -26,6 +26,7 @@ import type {
   UpstreamBillingProbeResult,
   UpstreamBillingProbeSettings,
   UpstreamBillingRatesResponse,
+  UpstreamSub2APISiteConfigView,
   OllamaCloudUsageSettings,
   OllamaCloudUsageState,
   GrokMediaEligibilityMode,
@@ -1063,6 +1064,31 @@ export async function updateUpstreamBillingProbeSettings(
   return data
 }
 
+export async function listUpstreamSub2APISites(): Promise<UpstreamSub2APISiteConfigView[]> {
+  const { data } = await apiClient.get<{ items: UpstreamSub2APISiteConfigView[] }>(
+    '/admin/accounts/upstream-billing-probe/sites'
+  )
+  return data.items ?? []
+}
+
+export async function upsertUpstreamSub2APISite(payload: {
+  base_url: string
+  name?: string
+  admin_api_key?: string
+}): Promise<UpstreamSub2APISiteConfigView> {
+  const { data } = await apiClient.put<UpstreamSub2APISiteConfigView>(
+    '/admin/accounts/upstream-billing-probe/sites',
+    payload
+  )
+  return data
+}
+
+export async function deleteUpstreamSub2APISite(origin: string): Promise<void> {
+  await apiClient.delete('/admin/accounts/upstream-billing-probe/sites', {
+    params: { origin }
+  })
+}
+
 export async function setUpstreamBillingProbeEnabled(id: number, enabled: boolean): Promise<void> {
   await apiClient.put(`/admin/accounts/${id}/upstream-billing-probe`, { enabled })
 }
@@ -1233,6 +1259,9 @@ export const accountsAPI = {
   createSparkShadow,
   getUpstreamBillingProbeSettings,
   updateUpstreamBillingProbeSettings,
+  listUpstreamSub2APISites,
+  upsertUpstreamSub2APISite,
+  deleteUpstreamSub2APISite,
   setUpstreamBillingProbeEnabled,
   probeUpstreamBilling,
   probeUpstreamUsage,

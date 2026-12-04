@@ -20,6 +20,7 @@ type keyBillingInfoResponse struct {
 	Object                  string    `json:"object"`
 	SchemaVersion           int       `json:"schema_version"`
 	BillingScope            string    `json:"billing_scope"`
+	GroupID                 *int64    `json:"group_id,omitempty"`
 	GroupRateMultiplier     float64   `json:"group_rate_multiplier"`
 	UserRateMultiplier      *float64  `json:"user_rate_multiplier,omitempty"`
 	ResolvedRateMultiplier  float64   `json:"resolved_rate_multiplier"`
@@ -113,10 +114,17 @@ func buildKeyBillingInfo(apiKey *service.APIKey, resolvedRate float64, now time.
 	}
 	appliedPeak := apiKey.Group.PeakMultiplierAt(now)
 
+	var groupIDPtr *int64
+	if apiKey.GroupID != nil && *apiKey.GroupID > 0 {
+		id := *apiKey.GroupID
+		groupIDPtr = &id
+	}
+
 	response := keyBillingInfoResponse{
 		Object:                  "sub2api.key_billing",
 		SchemaVersion:           keyBillingInfoSchemaVersion,
 		BillingScope:            "token",
+		GroupID:                 groupIDPtr,
 		GroupRateMultiplier:     groupRate,
 		UserRateMultiplier:      userRate,
 		ResolvedRateMultiplier:  resolvedRate,

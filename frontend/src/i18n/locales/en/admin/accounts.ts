@@ -391,7 +391,9 @@ export default {
         usageDaily: 'Daily limit',
         usageWeekly: 'Weekly limit',
         usageMonthly: 'Monthly limit',
-        usageQuota: 'Total quota'
+        usageQuota: 'Total quota',
+        poolShowMore: 'Show {count} more upstream accounts',
+        poolCollapse: 'Collapse upstream accounts'
       },
       allPrivacyModes: 'All Privacy States',
       privacyUnset: 'Unset',

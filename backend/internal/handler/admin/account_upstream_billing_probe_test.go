@@ -19,6 +19,9 @@ func setupUpstreamBillingProbeRouter() *gin.Engine {
 
 	router := gin.New()
 	router.GET("/admin/accounts/upstream-billing-probe/settings", handler.GetUpstreamBillingProbeSettings)
+	router.GET("/admin/accounts/upstream-billing-probe/sites", handler.ListUpstreamSub2APISites)
+	router.PUT("/admin/accounts/upstream-billing-probe/sites", handler.UpsertUpstreamSub2APISite)
+	router.DELETE("/admin/accounts/upstream-billing-probe/sites", handler.DeleteUpstreamSub2APISite)
 	router.POST("/admin/accounts/upstream-billing-probe/batch", handler.ProbeUpstreamBillingBatch)
 	router.POST("/admin/accounts/upstream-billing-probe/group-preview", handler.PreviewUpstreamGroup)
 	router.PUT("/admin/accounts/:id/upstream-billing-probe", handler.SetUpstreamBillingProbeEnabled)
@@ -90,6 +93,15 @@ func TestAccountHandlerProbeUpstreamUsageRejectsInvalidID(t *testing.T) {
 	router := setupUpstreamBillingProbeRouter()
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/admin/accounts/not-an-id/upstream-billing-probe/usage", nil)
+	router.ServeHTTP(recorder, request)
+
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
+}
+
+func TestAccountHandlerDeleteUpstreamSub2APISiteRequiresOrigin(t *testing.T) {
+	router := setupUpstreamBillingProbeRouter()
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodDelete, "/admin/accounts/upstream-billing-probe/sites", nil)
 	router.ServeHTTP(recorder, request)
 
 	require.Equal(t, http.StatusBadRequest, recorder.Code)

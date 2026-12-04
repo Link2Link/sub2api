@@ -236,7 +236,9 @@ export default {
         usageDaily: '日限额',
         usageWeekly: '周限额',
         usageMonthly: '月限额',
-        usageQuota: '总额度'
+        usageQuota: '总额度',
+        poolShowMore: '展开其余 {count} 个上游账号',
+        poolCollapse: '收起上游账号列表'
       },
       allPrivacyModes: '全部Privacy状态',
       privacyUnset: '未设置',

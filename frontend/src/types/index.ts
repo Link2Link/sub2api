@@ -1096,6 +1096,7 @@ export interface UpstreamBillingData {
   object: 'sub2api.key_billing'
   schema_version: 1
   billing_scope: 'token'
+  group_id?: number
   group_rate_multiplier: number
   user_rate_multiplier?: number
   resolved_rate_multiplier: number
@@ -1138,6 +1139,34 @@ export interface UpstreamSub2APISubscription {
   expires_at?: string | null
 }
 
+export interface UpstreamSub2APIWindowUsage {
+  utilization: number
+  resets_at?: string | null
+}
+
+export interface UpstreamSub2APIPoolAccountUsage {
+  account_id: number
+  name: string
+  platform?: string
+  type?: string
+  status?: string
+  schedulable?: boolean
+  five_hour?: UpstreamSub2APIWindowUsage | null
+  seven_day?: UpstreamSub2APIWindowUsage | null
+  seven_day_sonnet?: UpstreamSub2APIWindowUsage | null
+  seven_day_fable?: UpstreamSub2APIWindowUsage | null
+  thirty_day?: UpstreamSub2APIWindowUsage | null
+  error?: string
+}
+
+export interface UpstreamSub2APISiteConfigView {
+  origin: string
+  name?: string
+  has_admin_api_key: boolean
+  admin_api_key_masked?: string
+  updated_at: string
+}
+
 export interface UpstreamSub2APIUsageData {
   mode?: 'unrestricted' | 'quota_limited' | string
   plan_name?: string
@@ -1148,6 +1177,9 @@ export interface UpstreamSub2APIUsageData {
   quota?: UpstreamSub2APIQuotaUsage | null
   rate_limits?: UpstreamSub2APIRateLimitWindow[]
   subscription?: UpstreamSub2APISubscription | null
+  pool_accounts?: UpstreamSub2APIPoolAccountUsage[]
+  pool_group_id?: number | null
+  pool_error?: string
   expires_at?: string | null
   fetched_at?: string | null
 }

@@ -572,6 +572,11 @@ const (
 	// for probing remote Sub2API API-key billing metadata.
 	SettingKeyUpstreamBillingProbeSettings = "upstream_billing_probe_settings"
 
+	// SettingKeyUpstreamSub2APISites stores encrypted site-level read-only Admin API Keys
+	// keyed by upstream Sub2API origin so downstream Sub2API can query upstream pool account
+	// 5h/7d subscription usage windows without per-account admin key configuration.
+	SettingKeyUpstreamSub2APISites = "upstream_sub2api_sites"
+
 	// SettingKeyOllamaCloudUsageSettings stores the opt-in global runner switch and interval.
 	SettingKeyOllamaCloudUsageSettings = "ollama_cloud_usage_settings"
 

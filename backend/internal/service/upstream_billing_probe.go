@@ -129,19 +129,24 @@ type UpstreamBillingProbeSnapshot struct {
 }
 
 // UpstreamSub2APIUsageData is a sanitized projection of an upstream Sub2API
-// GET /v1/usage response captured alongside /v1/sub2api/billing.
+// GET /v1/usage response captured alongside /v1/sub2api/billing, plus optional
+// upstream pool account subscription windows when a site-level read-only Admin
+// API Key is configured.
 type UpstreamSub2APIUsageData struct {
-	Mode         string                           `json:"mode,omitempty"`
-	PlanName     string                           `json:"plan_name,omitempty"`
-	Unit         string                           `json:"unit,omitempty"`
-	Status       string                           `json:"status,omitempty"`
-	Remaining    *float64                         `json:"remaining,omitempty"`
-	Balance      *float64                         `json:"balance,omitempty"`
-	Quota        *UpstreamSub2APIQuotaUsage       `json:"quota,omitempty"`
-	RateLimits   []UpstreamSub2APIRateLimitWindow `json:"rate_limits,omitempty"`
-	Subscription *UpstreamSub2APISubscription     `json:"subscription,omitempty"`
-	ExpiresAt    *time.Time                       `json:"expires_at,omitempty"`
-	FetchedAt    *time.Time                       `json:"fetched_at,omitempty"`
+	Mode         string                            `json:"mode,omitempty"`
+	PlanName     string                            `json:"plan_name,omitempty"`
+	Unit         string                            `json:"unit,omitempty"`
+	Status       string                            `json:"status,omitempty"`
+	Remaining    *float64                          `json:"remaining,omitempty"`
+	Balance      *float64                          `json:"balance,omitempty"`
+	Quota        *UpstreamSub2APIQuotaUsage        `json:"quota,omitempty"`
+	RateLimits   []UpstreamSub2APIRateLimitWindow  `json:"rate_limits,omitempty"`
+	Subscription *UpstreamSub2APISubscription      `json:"subscription,omitempty"`
+	PoolAccounts []UpstreamSub2APIPoolAccountUsage `json:"pool_accounts,omitempty"`
+	PoolGroupID  *int64                            `json:"pool_group_id,omitempty"`
+	PoolError    string                            `json:"pool_error,omitempty"`
+	ExpiresAt    *time.Time                        `json:"expires_at,omitempty"`
+	FetchedAt    *time.Time                        `json:"fetched_at,omitempty"`
 }
 
 // UpstreamSub2APIQuotaUsage mirrors the quota block of GET /v1/usage (quota_limited mode).
@@ -214,6 +219,7 @@ type upstreamBillingProbeResponse struct {
 	Object                  string   `json:"object"`
 	SchemaVersion           int      `json:"schema_version"`
 	BillingScope            string   `json:"billing_scope"`
+	GroupID                 *int64   `json:"group_id"`
 	GroupRateMultiplier     *float64 `json:"group_rate_multiplier"`
 	UserRateMultiplier      *float64 `json:"user_rate_multiplier"`
 	ResolvedRateMultiplier  *float64 `json:"resolved_rate_multiplier"`
@@ -294,6 +300,7 @@ type UpstreamBillingProbeService struct {
 	accountRepo        AccountRepository
 	accountTestService *AccountTestService
 	settingService     *SettingService
+	encryptor          SecretEncryptor
 
 	parentCtx    context.Context
 	parentCancel context.CancelFunc
@@ -344,15 +351,25 @@ func (s *UpstreamBillingProbeService) SetLeaderLock(lockCache LeaderLockCache, d
 	s.db = db
 }
 
+// SetEncryptor attaches the AES-GCM encryptor used for site-level upstream Admin API Keys.
+func (s *UpstreamBillingProbeService) SetEncryptor(encryptor SecretEncryptor) {
+	if s == nil {
+		return
+	}
+	s.encryptor = encryptor
+}
+
 // ProvideUpstreamBillingProbeService starts the process-wide periodic runner.
 func ProvideUpstreamBillingProbeService(
 	accountRepo AccountRepository,
 	accountTestService *AccountTestService,
 	settingService *SettingService,
+	encryptor SecretEncryptor,
 	lockCache LeaderLockCache,
 	db *sql.DB,
 ) *UpstreamBillingProbeService {
 	svc := NewUpstreamBillingProbeService(accountRepo, accountTestService, settingService)
+	svc.SetEncryptor(encryptor)
 	svc.SetLeaderLock(lockCache, db)
 	svc.Start()
 	return svc
@@ -954,10 +971,10 @@ func (s *UpstreamBillingProbeService) probeLoadedAccount(ctx context.Context, ac
 		snapshot.Usage = previous.Usage
 	}
 	// 如果该账号之前已经成功拉取过上游 /v1/usage（例如在账号页触发过同步），
-	// 则在每次周期/手动倍率探测成功时顺带刷新最新订阅/余额用量，保持数据新鲜；
+	// 则在每次周期/手动倍率探测成功时顺带刷新最新订阅/余额用量与上游池账号窗口，保持数据新鲜；
 	// 失败时保留旧快照，不影响倍率探测结果。
 	if previous != nil && previous.Usage != nil {
-		if usage, usageErr := s.fetchUpstreamUsage(ctx, account, now); usageErr == nil && usage != nil {
+		if usage, usageErr := s.fetchCombinedUpstreamUsage(ctx, account, snapshot, false, now); usageErr == nil && usage != nil {
 			snapshot.Usage = usage
 		} else if errors.Is(usageErr, ErrUpstreamBillingProbeIdentityChanged) {
 			return nil, usageErr
@@ -1003,9 +1020,52 @@ func (s *UpstreamBillingProbeService) probeLoadedAccount(ctx context.Context, ac
 	return snapshot, nil
 }
 
+func (s *UpstreamBillingProbeService) fetchCombinedUpstreamUsage(
+	ctx context.Context,
+	account *Account,
+	baseSnapshot *UpstreamBillingProbeSnapshot,
+	forcePoolUsage bool,
+	now time.Time,
+) (*UpstreamSub2APIUsageData, error) {
+	target, err := s.resolveProbeTarget(account)
+	if err != nil {
+		return nil, err
+	}
+	usage, usageErr := s.fetchUpstreamUsage(ctx, account, now)
+	if errors.Is(usageErr, ErrUpstreamBillingProbeIdentityChanged) {
+		return nil, usageErr
+	}
+
+	groupID := extractUpstreamGroupIDFromSnapshot(baseSnapshot)
+	poolAccounts, resolvedGroupID, poolErr := s.fetchUpstreamPoolAccountsUsage(ctx, account, target, groupID, forcePoolUsage)
+	if usage == nil {
+		if len(poolAccounts) == 0 {
+			return nil, usageErr
+		}
+		usage = &UpstreamSub2APIUsageData{
+			FetchedAt: probeTimePtr(now.UTC()),
+		}
+	}
+	if resolvedGroupID > 0 {
+		gid := resolvedGroupID
+		usage.PoolGroupID = &gid
+	}
+	if poolErr != nil {
+		usage.PoolError = sanitizeProbeText(poolErr.Error(), 160)
+		// Preserve previously observed pool_accounts when transient admin API error occurs.
+		if baseSnapshot != nil && baseSnapshot.Usage != nil && len(baseSnapshot.Usage.PoolAccounts) > 0 {
+			usage.PoolAccounts = baseSnapshot.Usage.PoolAccounts
+		}
+	} else if len(poolAccounts) > 0 {
+		usage.PoolAccounts = poolAccounts
+	}
+	return usage, nil
+}
+
 func (s *UpstreamBillingProbeService) probeLoadedAccountUsage(ctx context.Context, account *Account, intervalMinutes int) (*UpstreamBillingProbeSnapshot, error) {
 	now := s.currentTime().UTC()
-	usage, err := s.fetchUpstreamUsage(ctx, account, now)
+	previous := decodeUpstreamBillingProbeSnapshot(account.Extra)
+	usage, err := s.fetchCombinedUpstreamUsage(ctx, account, previous, true, now)
 	if errors.Is(err, ErrUpstreamBillingProbeIdentityChanged) {
 		return nil, err
 	}
@@ -1015,7 +1075,6 @@ func (s *UpstreamBillingProbeService) probeLoadedAccountUsage(ctx context.Contex
 		}
 		return nil, infraerrors.New(http.StatusBadGateway, "UPSTREAM_USAGE_PROBE_FAILED", "Could not fetch usage from the upstream")
 	}
-	previous := decodeUpstreamBillingProbeSnapshot(account.Extra)
 	var snapshot *UpstreamBillingProbeSnapshot
 	if previous != nil {
 		cloned := *previous
@@ -1028,6 +1087,11 @@ func (s *UpstreamBillingProbeService) probeLoadedAccountUsage(ctx context.Contex
 			NextProbeAt:   now,
 			HTTPStatus:    http.StatusOK,
 		}
+	}
+	if usage.PoolGroupID != nil && *usage.PoolGroupID > 0 && snapshot.Data != nil {
+		clonedData := mergeMap(nil, snapshot.Data)
+		clonedData["group_id"] = *usage.PoolGroupID
+		snapshot.Data = clonedData
 	}
 	snapshot.Usage = usage
 	if err := s.updateSnapshot(ctx, account, snapshot, nil, BillingGroupInfo{}); err != nil {
@@ -1140,6 +1204,9 @@ func parseUpstreamBillingProbeResponse(body []byte) (map[string]any, error) {
 	}
 	if response.UserRateMultiplier != nil {
 		data["user_rate_multiplier"] = *response.UserRateMultiplier
+	}
+	if response.GroupID != nil && *response.GroupID > 0 {
+		data["group_id"] = *response.GroupID
 	}
 	if *response.PeakRateEnabled {
 		if response.PeakStart == nil || response.PeakEnd == nil || response.Timezone == nil ||

@@ -4789,6 +4789,9 @@
             </div>
           </div>
 
+          <!-- Upstream Sub2API Sites (Unified Admin Keys for Upstream Pool Subscription Usage) -->
+          <UpstreamSub2APISitesSettings />
+
           <!-- Ollama Cloud Usage Settings -->
           <div class="card" data-testid="ollama-cloud-usage-global-settings">
             <div class="border-b border-gray-100 px-6 py-4 dark:border-dark-700">
@@ -9054,6 +9057,7 @@ import {
   stepUpBlockReason,
 } from "@/composables/useStepUp";
 import AdminAccessKeysSettings from "@/components/admin/settings/AdminAccessKeysSettings.vue";
+import UpstreamSub2APISitesSettings from "@/components/admin/settings/UpstreamSub2APISitesSettings.vue";
 import TotpStepUpDialog from "@/components/auth/TotpStepUpDialog.vue";
 import { affiliatesAPI, type AffiliateAdminEntry, type SimpleUser as AffiliateSimpleUser } from "@/api/admin/affiliates";
 import { extractApiErrorMessage, extractI18nErrorMessage } from "@/utils/apiError";

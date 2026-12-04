@@ -52,6 +52,54 @@ func (h *AccountHandler) UpdateUpstreamBillingProbeSettings(c *gin.Context) {
 	response.Success(c, settings)
 }
 
+func (h *AccountHandler) ListUpstreamSub2APISites(c *gin.Context) {
+	if h.upstreamBillingProbe == nil {
+		response.ErrorFrom(c, service.ErrUpstreamBillingProbeUnavailable)
+		return
+	}
+	sites, err := h.upstreamBillingProbe.ListUpstreamSites(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, gin.H{"items": sites})
+}
+
+func (h *AccountHandler) UpsertUpstreamSub2APISite(c *gin.Context) {
+	if h.upstreamBillingProbe == nil {
+		response.ErrorFrom(c, service.ErrUpstreamBillingProbeUnavailable)
+		return
+	}
+	var req service.UpstreamSub2APISiteUpsertInput
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	site, err := h.upstreamBillingProbe.UpsertUpstreamSite(c.Request.Context(), req)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, site)
+}
+
+func (h *AccountHandler) DeleteUpstreamSub2APISite(c *gin.Context) {
+	if h.upstreamBillingProbe == nil {
+		response.ErrorFrom(c, service.ErrUpstreamBillingProbeUnavailable)
+		return
+	}
+	origin := strings.TrimSpace(c.Query("origin"))
+	if origin == "" {
+		response.BadRequest(c, "origin query parameter is required")
+		return
+	}
+	if err := h.upstreamBillingProbe.DeleteUpstreamSite(c.Request.Context(), origin); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, gin.H{"deleted": true})
+}
+
 func (h *AccountHandler) SetUpstreamBillingProbeEnabled(c *gin.Context) {
 	if h.upstreamBillingProbe == nil {
 		response.ErrorFrom(c, service.ErrUpstreamBillingProbeUnavailable)

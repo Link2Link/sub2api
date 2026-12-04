@@ -4,44 +4,134 @@
     class="min-w-0 max-w-full space-y-1"
     data-testid="upstream-sub2api-usage-cell"
   >
-    <!-- Header line: plan name / balance / remaining / expiry -->
-    <div v-if="usage" class="flex flex-wrap items-center gap-1 text-[10px] leading-4">
-      <span
-        v-if="usage.plan_name"
-        class="max-w-[140px] truncate rounded bg-sky-100 px-1.5 py-0.5 font-medium text-sky-700 dark:bg-sky-900/40 dark:text-sky-300"
-        :title="usage.plan_name"
-        data-testid="upstream-sub2api-plan-name"
+    <!-- Pool account 5h/7d subscription windows (from upstream Sub2API site Admin Key) -->
+    <div v-if="poolAccounts.length > 0" class="space-y-1.5" data-testid="upstream-sub2api-pool-accounts">
+      <div
+        v-for="pool in displayedPoolAccounts"
+        :key="pool.account_id"
+        class="space-y-1"
+        :data-testid="`upstream-sub2api-pool-account-${pool.account_id}`"
       >
-        {{ usage.plan_name }}
-      </span>
-      <span
-        v-if="balanceSummary"
-        class="rounded bg-emerald-50 px-1.5 py-0.5 font-mono font-medium text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300"
-        :title="t('admin.accounts.upstreamBilling.usageRemainingTooltip')"
-        data-testid="upstream-sub2api-balance"
+        <div
+          v-if="showPoolAccountNames"
+          class="flex items-center gap-1 text-[10px] leading-4 text-gray-600 dark:text-gray-300"
+        >
+          <span
+            class="h-1.5 w-1.5 shrink-0 rounded-full"
+            :class="pool.status === 'active' && pool.schedulable !== false ? 'bg-emerald-500' : 'bg-gray-400'"
+          />
+          <span class="max-w-[160px] truncate font-medium" :title="pool.name">{{ pool.name }}</span>
+        </div>
+        <UsageProgressBar
+          v-if="pool.five_hour"
+          label="5h"
+          :utilization="pool.five_hour.utilization"
+          :resets-at="pool.five_hour.resets_at"
+          color="indigo"
+        />
+        <UsageProgressBar
+          v-if="pool.seven_day"
+          label="7d"
+          :utilization="pool.seven_day.utilization"
+          :resets-at="pool.seven_day.resets_at"
+          color="emerald"
+        />
+        <UsageProgressBar
+          v-if="pool.seven_day_sonnet"
+          label="7d S"
+          :utilization="pool.seven_day_sonnet.utilization"
+          :resets-at="pool.seven_day_sonnet.resets_at"
+          color="purple"
+        />
+        <UsageProgressBar
+          v-if="pool.seven_day_fable"
+          label="7d F"
+          :utilization="pool.seven_day_fable.utilization"
+          :resets-at="pool.seven_day_fable.resets_at"
+          color="amber"
+        />
+        <UsageProgressBar
+          v-if="pool.thirty_day"
+          label="30d"
+          :utilization="pool.thirty_day.utilization"
+          :resets-at="pool.thirty_day.resets_at"
+          color="purple"
+        />
+        <div
+          v-if="pool.error && !poolHasAnyWindow(pool)"
+          class="truncate text-[10px] text-amber-600 dark:text-amber-400"
+          :title="pool.error"
+        >
+          {{ pool.error }}
+        </div>
+      </div>
+      <div
+        v-if="hiddenPoolAccountCount > 0"
+        class="text-[10px] text-gray-500 dark:text-gray-400"
+        data-testid="upstream-sub2api-pool-more"
       >
-        {{ balanceSummary }}
-      </span>
-      <span
-        v-if="expiryLabel"
-        class="text-[9px] text-gray-500 dark:text-gray-400"
-        :title="t('admin.accounts.upstreamBilling.usageExpiresTooltip', { value: expiryLabel })"
-        data-testid="upstream-sub2api-expires"
-      >
-        {{ expiryLabel }}
-      </span>
+        <button
+          type="button"
+          class="text-blue-600 hover:underline dark:text-blue-400"
+          @click="expandedPool = !expandedPool"
+        >
+          {{ expandedPool
+            ? t('admin.accounts.upstreamBilling.poolCollapse')
+            : t('admin.accounts.upstreamBilling.poolShowMore', { count: hiddenPoolAccountCount }) }}
+        </button>
+      </div>
     </div>
 
-    <!-- Subscription / Quota / Rate-limit progress bars -->
-    <div v-if="bars.length > 0" class="space-y-1">
-      <div v-for="bar in bars" :key="bar.key" :title="bar.tooltip" :data-testid="`upstream-sub2api-bar-${bar.key}`">
-        <UsageProgressBar
-          :label="bar.label"
-          :utilization="bar.utilization"
-          :resets-at="bar.resetsAt"
-          :color="bar.color"
-        />
+    <!-- Fallback / supplementary: Key-level subscription, quota, or wallet balance from /v1/usage -->
+    <template v-if="showKeyLevelSummary">
+      <div v-if="usage" class="flex flex-wrap items-center gap-1 text-[10px] leading-4">
+        <span
+          v-if="usage.plan_name"
+          class="max-w-[140px] truncate rounded bg-sky-100 px-1.5 py-0.5 font-medium text-sky-700 dark:bg-sky-900/40 dark:text-sky-300"
+          :title="usage.plan_name"
+          data-testid="upstream-sub2api-plan-name"
+        >
+          {{ usage.plan_name }}
+        </span>
+        <span
+          v-if="balanceSummary"
+          class="rounded bg-emerald-50 px-1.5 py-0.5 font-mono font-medium text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300"
+          :title="t('admin.accounts.upstreamBilling.usageRemainingTooltip')"
+          data-testid="upstream-sub2api-balance"
+        >
+          {{ balanceSummary }}
+        </span>
+        <span
+          v-if="expiryLabel"
+          class="text-[9px] text-gray-500 dark:text-gray-400"
+          :title="t('admin.accounts.upstreamBilling.usageExpiresTooltip', { value: expiryLabel })"
+          data-testid="upstream-sub2api-expires"
+        >
+          {{ expiryLabel }}
+        </span>
       </div>
+
+      <!-- Subscription / Quota / Rate-limit progress bars -->
+      <div v-if="bars.length > 0" class="space-y-1">
+        <div v-for="bar in bars" :key="bar.key" :title="bar.tooltip" :data-testid="`upstream-sub2api-bar-${bar.key}`">
+          <UsageProgressBar
+            :label="bar.label"
+            :utilization="bar.utilization"
+            :resets-at="bar.resetsAt"
+            :color="bar.color"
+          />
+        </div>
+      </div>
+    </template>
+
+    <!-- Pool admin query warning when site key returned an error -->
+    <div
+      v-if="usage?.pool_error"
+      class="truncate text-[10px] leading-4 text-amber-600 dark:text-amber-400"
+      :title="usage.pool_error"
+      data-testid="upstream-sub2api-pool-error"
+    >
+      {{ usage.pool_error }}
     </div>
 
     <!-- Error feedback on manual refresh -->
@@ -95,7 +185,12 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
-import type { Account, UpstreamBillingProbeSnapshot, UpstreamSub2APIUsageData } from '@/types'
+import type {
+  Account,
+  UpstreamBillingProbeSnapshot,
+  UpstreamSub2APIPoolAccountUsage,
+  UpstreamSub2APIUsageData
+} from '@/types'
 import { formatDateTime } from '@/utils/format'
 import UsageProgressBar from './UsageProgressBar.vue'
 
@@ -109,6 +204,7 @@ interface UpstreamUsageBar {
 }
 
 const AUTO_FETCH_DEBOUNCE_MS = 5 * 60 * 1000
+const DEFAULT_VISIBLE_POOL_ACCOUNTS = 3
 const lastAutoFetchAt = new Map<number, number>()
 
 const props = defineProps<{ account: Account }>()
@@ -117,6 +213,7 @@ const { t } = useI18n()
 
 const refreshing = ref(false)
 const error = ref<string | null>(null)
+const expandedPool = ref(false)
 const localSnapshot = ref<UpstreamBillingProbeSnapshot | undefined>(props.account.extra?.upstream_billing_probe)
 
 watch(
@@ -131,12 +228,35 @@ watch(
   () => {
     error.value = null
     refreshing.value = false
+    expandedPool.value = false
     localSnapshot.value = props.account.extra?.upstream_billing_probe
   }
 )
 
 const snapshot = computed(() => localSnapshot.value)
 const usage = computed<UpstreamSub2APIUsageData | null>(() => snapshot.value?.usage ?? null)
+const poolAccounts = computed<UpstreamSub2APIPoolAccountUsage[]>(() => usage.value?.pool_accounts ?? [])
+
+const displayedPoolAccounts = computed(() => {
+  if (expandedPool.value || poolAccounts.value.length <= DEFAULT_VISIBLE_POOL_ACCOUNTS) {
+    return poolAccounts.value
+  }
+  return poolAccounts.value.slice(0, DEFAULT_VISIBLE_POOL_ACCOUNTS)
+})
+
+const hiddenPoolAccountCount = computed(() =>
+  Math.max(0, poolAccounts.value.length - DEFAULT_VISIBLE_POOL_ACCOUNTS)
+)
+
+const showPoolAccountNames = computed(() => {
+  if (poolAccounts.value.length > 1) return true
+  const only = poolAccounts.value[0]
+  if (!only?.name) return false
+  return only.name.trim().toLowerCase() !== props.account.name.trim().toLowerCase()
+})
+
+const poolHasAnyWindow = (pool: UpstreamSub2APIPoolAccountUsage): boolean =>
+  !!(pool.five_hour || pool.seven_day || pool.seven_day_sonnet || pool.seven_day_fable || pool.thirty_day)
 
 const isDetectedSub2APIUpstream = computed(() => {
   if (props.account.type !== 'apikey') return false
@@ -234,6 +354,13 @@ const bars = computed<UpstreamUsageBar[]>(() => {
   }
 
   return items
+})
+
+// 当已经拿到上游池账号 5h/7d 订阅窗口时，仅在存在真实的分组订阅/限额进度条时才补充展示 key 级摘要，
+// 避免无意义的“钱包余额 $999999999.0”干扰视线。
+const showKeyLevelSummary = computed(() => {
+  if (poolAccounts.value.length === 0) return true
+  return bars.value.length > 0
 })
 
 const balanceSummary = computed(() => {
