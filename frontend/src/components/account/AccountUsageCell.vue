@@ -547,6 +547,11 @@
         :account="account"
         @updated="handleOpenCodeGoUsageUpdated"
       />
+      <UpstreamSub2APIUsageCell
+        v-else-if="hasUpstreamSub2APIUsage"
+        :account="account"
+        @updated="handleUpstreamSub2APIUsageUpdated"
+      />
       <div v-else class="space-y-1">
         <!-- 子单元格各自按 模式×平台 判定可见；两者都不可见时（智谱 payg 无公开
              余额端点、coding 探测也不适用）才回落到占位符。 -->
@@ -718,6 +723,11 @@
         :account="account"
         @updated="handleOpenCodeGoUsageUpdated"
       />
+      <UpstreamSub2APIUsageCell
+        v-else-if="hasUpstreamSub2APIUsage"
+        :account="account"
+        @updated="handleUpstreamSub2APIUsageUpdated"
+      />
       <!-- Today stats row (requests, tokens, cost, user_cost) -->
       <div
         v-if="todayStats"
@@ -776,7 +786,7 @@
 
       <!-- No data at all -->
       <div
-        v-if="!todayStats && !todayStatsLoading && !hasApiKeyQuota && !account.ollama_cloud_usage?.eligible && !account.opencode_go_usage?.eligible"
+        v-if="!todayStats && !todayStatsLoading && !hasApiKeyQuota && !account.ollama_cloud_usage?.eligible && !account.opencode_go_usage?.eligible && !hasUpstreamSub2APIUsage"
         class="text-xs text-gray-400"
       >-</div>
     </div>
@@ -787,7 +797,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
-import type { Account, AccountUsageInfo, GeminiCredentials, WindowStats } from '@/types'
+import type { Account, AccountUsageInfo, GeminiCredentials, UpstreamBillingProbeSnapshot, WindowStats } from '@/types'
 import { buildAccountUsageRefreshKey } from '@/utils/accountUsageRefresh'
 import { antigravityWindowBars } from '@/utils/antigravityQuotaBars'
 import { enqueueUsageRequest } from '@/utils/usageLoadQueue'
@@ -812,6 +822,7 @@ import {
   isMultiProtocolApiKeyPlatform
 } from './credentialsBuilder'
 import OpenCodeGoUsageCell from './OpenCodeGoUsageCell.vue'
+import UpstreamSub2APIUsageCell from './UpstreamSub2APIUsageCell.vue'
 
 // Module-level cache shared across all AccountUsageCell instances
 const _usageCache = new Map<number, { data: AccountUsageInfo; ts: number; refreshKey: string }>()
@@ -1759,6 +1770,21 @@ const handleOllamaCloudUsageUpdated = (state: NonNullable<Account['ollama_cloud_
 
 const handleOpenCodeGoUsageUpdated = (state: NonNullable<Account['opencode_go_usage']>) => {
   emit('account-updated', { ...props.account, opencode_go_usage: state })
+}
+
+const hasUpstreamSub2APIUsage = computed(() => {
+  if (props.account.type !== 'apikey') return false
+  const snapshot = props.account.extra?.upstream_billing_probe
+  if (!snapshot) return false
+  if (snapshot.usage) return true
+  return snapshot.status === 'ok' && snapshot.data?.object === 'sub2api.key_billing'
+})
+
+const handleUpstreamSub2APIUsageUpdated = (snapshot: UpstreamBillingProbeSnapshot) => {
+  emit('account-updated', {
+    ...props.account,
+    extra: { ...(props.account.extra ?? {}), upstream_billing_probe: snapshot }
+  })
 }
 
 // ===== Key account today stats formatters =====

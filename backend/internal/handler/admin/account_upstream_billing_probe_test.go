@@ -22,6 +22,7 @@ func setupUpstreamBillingProbeRouter() *gin.Engine {
 	router.POST("/admin/accounts/upstream-billing-probe/batch", handler.ProbeUpstreamBillingBatch)
 	router.POST("/admin/accounts/upstream-billing-probe/group-preview", handler.PreviewUpstreamGroup)
 	router.PUT("/admin/accounts/:id/upstream-billing-probe", handler.SetUpstreamBillingProbeEnabled)
+	router.POST("/admin/accounts/:id/upstream-billing-probe/usage", handler.ProbeUpstreamUsage)
 	return router
 }
 
@@ -80,6 +81,15 @@ func TestAccountHandlerSetUpstreamBillingProbeEnabledRequiresValue(t *testing.T)
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPut, "/admin/accounts/1/upstream-billing-probe", bytes.NewBufferString(`{}`))
 	request.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(recorder, request)
+
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
+}
+
+func TestAccountHandlerProbeUpstreamUsageRejectsInvalidID(t *testing.T) {
+	router := setupUpstreamBillingProbeRouter()
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/admin/accounts/not-an-id/upstream-billing-probe/usage", nil)
 	router.ServeHTTP(recorder, request)
 
 	require.Equal(t, http.StatusBadRequest, recorder.Code)

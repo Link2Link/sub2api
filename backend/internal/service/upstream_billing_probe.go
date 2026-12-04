@@ -43,6 +43,7 @@ const (
 	upstreamBillingProbeCycleInterval          = time.Minute
 	upstreamBillingProbeRequestTimeout         = 10 * time.Second
 	upstreamBillingProbeMaxBodyBytes           = 64 * 1024
+	upstreamBillingUsageMaxBodyBytes           = 256 * 1024
 	upstreamBillingProbeMaxPerCycle            = 20
 	upstreamBillingProbeConcurrency            = 4
 	upstreamBillingProbeMaxDelay               = 24 * time.Hour
@@ -109,21 +110,68 @@ type UpstreamBillingProbeSettings struct {
 // UpstreamBillingProbeSnapshot is persisted in accounts.extra. Data is kept as
 // a sanitized map so future response fields do not require a database change.
 type UpstreamBillingProbeSnapshot struct {
-	Status        string         `json:"status"`
-	Data          map[string]any `json:"data,omitempty"`
-	ReceivedAt    *time.Time     `json:"received_at,omitempty"`
-	FreshUntil    *time.Time     `json:"fresh_until,omitempty"`
-	LastAttemptAt time.Time      `json:"last_attempt_at"`
-	NextProbeAt   time.Time      `json:"next_probe_at"`
-	FailureCount  int            `json:"failure_count,omitempty"`
-	HTTPStatus    int            `json:"http_status,omitempty"`
-	LastError     string         `json:"last_error,omitempty"`
+	Status        string                    `json:"status"`
+	Data          map[string]any            `json:"data,omitempty"`
+	Usage         *UpstreamSub2APIUsageData `json:"usage,omitempty"`
+	ReceivedAt    *time.Time                `json:"received_at,omitempty"`
+	FreshUntil    *time.Time                `json:"fresh_until,omitempty"`
+	LastAttemptAt time.Time                 `json:"last_attempt_at"`
+	NextProbeAt   time.Time                 `json:"next_probe_at"`
+	FailureCount  int                       `json:"failure_count,omitempty"`
+	HTTPStatus    int                       `json:"http_status,omitempty"`
+	LastError     string                    `json:"last_error,omitempty"`
 	// SyncedRateMultiplier records the value this probe wrote into
 	// accounts.rate_multiplier. It is only set when the account opted into rate
 	// sync and the declared value passed the write-back range check, so the
 	// stored snapshot always answers "did this probe move the account rate, and
 	// to what" without a separate history table.
 	SyncedRateMultiplier *float64 `json:"synced_rate_multiplier,omitempty"`
+}
+
+// UpstreamSub2APIUsageData is a sanitized projection of an upstream Sub2API
+// GET /v1/usage response captured alongside /v1/sub2api/billing.
+type UpstreamSub2APIUsageData struct {
+	Mode         string                           `json:"mode,omitempty"`
+	PlanName     string                           `json:"plan_name,omitempty"`
+	Unit         string                           `json:"unit,omitempty"`
+	Status       string                           `json:"status,omitempty"`
+	Remaining    *float64                         `json:"remaining,omitempty"`
+	Balance      *float64                         `json:"balance,omitempty"`
+	Quota        *UpstreamSub2APIQuotaUsage       `json:"quota,omitempty"`
+	RateLimits   []UpstreamSub2APIRateLimitWindow `json:"rate_limits,omitempty"`
+	Subscription *UpstreamSub2APISubscription     `json:"subscription,omitempty"`
+	ExpiresAt    *time.Time                       `json:"expires_at,omitempty"`
+	FetchedAt    *time.Time                       `json:"fetched_at,omitempty"`
+}
+
+// UpstreamSub2APIQuotaUsage mirrors the quota block of GET /v1/usage (quota_limited mode).
+type UpstreamSub2APIQuotaUsage struct {
+	Limit     float64 `json:"limit"`
+	Used      float64 `json:"used"`
+	Remaining float64 `json:"remaining"`
+	Unit      string  `json:"unit,omitempty"`
+}
+
+// UpstreamSub2APIRateLimitWindow mirrors one rate_limits item of GET /v1/usage.
+type UpstreamSub2APIRateLimitWindow struct {
+	Window      string     `json:"window"`
+	Limit       float64    `json:"limit"`
+	Used        float64    `json:"used"`
+	Remaining   float64    `json:"remaining"`
+	WindowStart *time.Time `json:"window_start,omitempty"`
+	ResetAt     *time.Time `json:"reset_at,omitempty"`
+}
+
+// UpstreamSub2APISubscription mirrors the subscription block of GET /v1/usage.
+type UpstreamSub2APISubscription struct {
+	DailyUsageUSD     float64    `json:"daily_usage_usd"`
+	WeeklyUsageUSD    float64    `json:"weekly_usage_usd"`
+	MonthlyUsageUSD   float64    `json:"monthly_usage_usd"`
+	DailyLimitUSD     *float64   `json:"daily_limit_usd,omitempty"`
+	WeeklyLimitUSD    *float64   `json:"weekly_limit_usd,omitempty"`
+	MonthlyLimitUSD   *float64   `json:"monthly_limit_usd,omitempty"`
+	WeeklyWindowStart *time.Time `json:"weekly_window_start,omitempty"`
+	ExpiresAt         *time.Time `json:"expires_at,omitempty"`
 }
 
 // UpstreamBillingProbeResult is returned by manual probe endpoints.
@@ -480,6 +528,44 @@ func (s *UpstreamBillingProbeService) ProbeAccount(ctx context.Context, accountI
 	return s.probeAccount(ctx, accountID, settings.IntervalMinutes)
 }
 
+// ProbeAccountUsage fetches only upstream Sub2API GET /v1/usage and merges the
+// result into the persisted upstream_billing_probe snapshot so the account page
+// can display and refresh upstream subscription / quota / balance usage directly.
+func (s *UpstreamBillingProbeService) ProbeAccountUsage(ctx context.Context, accountID int64) (*UpstreamBillingProbeSnapshot, error) {
+	if s == nil || s.accountRepo == nil {
+		return nil, ErrUpstreamBillingProbeUnavailable
+	}
+	settings, err := s.getSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	key := "usage:" + strconv.FormatInt(accountID, 10)
+	value, err, _ := s.probeGroup.Do(key, func() (any, error) {
+		select {
+		case s.probeSlots <- struct{}{}:
+			defer func() { <-s.probeSlots }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		account, loadErr := s.accountRepo.GetByID(ctx, accountID)
+		if loadErr != nil {
+			return nil, loadErr
+		}
+		if !isUpstreamBillingProbeAccount(account) {
+			return nil, ErrUpstreamBillingProbeAccountInvalid
+		}
+		return s.probeLoadedAccountUsage(ctx, account, settings.IntervalMinutes)
+	})
+	if err != nil {
+		return nil, err
+	}
+	snapshot, ok := value.(*UpstreamBillingProbeSnapshot)
+	if !ok {
+		return nil, fmt.Errorf("invalid upstream usage probe result")
+	}
+	return snapshot, nil
+}
+
 func (s *UpstreamBillingProbeService) probeAccount(ctx context.Context, accountID int64, intervalMinutes int) (*UpstreamBillingProbeSnapshot, error) {
 	return s.probeAccountWithMode(ctx, accountID, intervalMinutes, false)
 }
@@ -628,16 +714,24 @@ type upstreamBillingReply struct {
 
 var errBillingUnsupported = errors.New("unsupported")
 
-func (s *UpstreamBillingProbeService) fetchBilling(ctx context.Context, account *Account, includeGroup bool, now time.Time) (upstreamBillingReply, error) {
-	var result upstreamBillingReply
+type upstreamProbeTarget struct {
+	apiKey            string
+	normalizedBaseURL string
+	proxyURL          string
+	profile           HTTPUpstreamProfile
+	tlsProfile        *tlsfingerprint.Profile
+}
+
+func (s *UpstreamBillingProbeService) resolveProbeTarget(account *Account) (upstreamProbeTarget, error) {
+	var target upstreamProbeTarget
 	if s.accountTestService == nil || s.accountTestService.httpUpstream == nil {
-		return result, errors.New("transport_unavailable")
+		return target, errors.New("transport_unavailable")
 	}
 	// 平台放宽后取数直读 credentials：所有 API-key 平台的密钥与自定义上游
 	// 统一存放在 credentials.api_key / credentials.base_url。
 	apiKey := account.GetCredential("api_key")
 	if apiKey == "" {
-		return result, errors.New("missing_api_key")
+		return target, errors.New("missing_api_key")
 	}
 	baseURL := account.GetCredential("base_url")
 	if account.RoutesProtocolByInbound() && account.IsAdaptiveAPIProtocol() {
@@ -653,49 +747,62 @@ func (s *UpstreamBillingProbeService) fetchBilling(ctx context.Context, account 
 		// 填成官方默认域，且提供 us-east-1.api.x.ai 等官方区域预设）⇒
 		// 必无 /v1/sub2api/billing；不发请求，直接记 unsupported，避免
 		// 拿账号 Key 周期性请求官方域的不存在路径。
-		return result, errBillingUnsupported
+		return target, errBillingUnsupported
 	}
 	normalizedBaseURL, err := s.accountTestService.validateUpstreamBaseURL(baseURL)
 	if err != nil {
-		return result, errors.New("invalid_base_url")
+		return target, errors.New("invalid_base_url")
 	}
 	proxyURL := ""
 	if account.ProxyID != nil {
 		if account.Proxy == nil {
-			return result, errors.New("proxy_unavailable")
+			return target, errors.New("proxy_unavailable")
 		}
 		if account.Proxy.ID != *account.ProxyID {
-			return result, ErrUpstreamBillingProbeIdentityChanged
+			return target, ErrUpstreamBillingProbeIdentityChanged
 		}
 		proxyURL = account.Proxy.URL()
-	}
-	probeURL := buildOpenAIEndpointURL(normalizedBaseURL, "/v1/sub2api/billing")
-	probeCtx, cancel := context.WithTimeout(ctx, upstreamBillingProbeRequestTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, probeURL, nil)
-	if err != nil {
-		return result, errors.New("request_build_failed")
-	}
-	if includeGroup {
-		query := req.URL.Query()
-		query.Set("include", "group")
-		req.URL.RawQuery = query.Encode()
 	}
 	// OpenAI 账号保持官方 openai 传输画像；其他平台探测走默认画像。
 	profile := HTTPUpstreamProfileDefault
 	if account.Platform == PlatformOpenAI {
 		profile = HTTPUpstreamProfileOpenAI
 	}
-	reqCtx := WithHTTPUpstreamProfile(req.Context(), profile)
-	req = req.WithContext(WithHTTPUpstreamRedirectsDisabled(reqCtx))
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-	account.ApplyHeaderOverrides(req.Context(), req.Header)
 	var tlsProfile *tlsfingerprint.Profile
 	if s.accountTestService.tlsFPProfileService != nil {
 		tlsProfile = s.accountTestService.tlsFPProfileService.ResolveTLSProfile(account)
 	}
-	resp, err := s.accountTestService.httpUpstream.DoWithTLS(req, proxyURL, account.ID, account.Concurrency, tlsProfile)
+	target = upstreamProbeTarget{
+		apiKey:            apiKey,
+		normalizedBaseURL: normalizedBaseURL,
+		proxyURL:          proxyURL,
+		profile:           profile,
+		tlsProfile:        tlsProfile,
+	}
+	return target, nil
+}
+
+func (s *UpstreamBillingProbeService) doProbeGET(
+	ctx context.Context,
+	account *Account,
+	target upstreamProbeTarget,
+	probeURL string,
+	maxBodyBytes int64,
+	now time.Time,
+) (upstreamBillingReply, error) {
+	var result upstreamBillingReply
+	probeCtx, cancel := context.WithTimeout(ctx, upstreamBillingProbeRequestTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, probeURL, nil)
+	if err != nil {
+		return result, errors.New("request_build_failed")
+	}
+	reqCtx := WithHTTPUpstreamProfile(req.Context(), target.profile)
+	req = req.WithContext(WithHTTPUpstreamRedirectsDisabled(reqCtx))
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+target.apiKey)
+	account.ApplyHeaderOverrides(req.Context(), req.Header)
+	resp, err := s.accountTestService.httpUpstream.DoWithTLS(req, target.proxyURL, account.ID, account.Concurrency, target.tlsProfile)
 	if err != nil {
 		return result, errors.New("request_failed")
 	}
@@ -705,11 +812,11 @@ func (s *UpstreamBillingProbeService) fetchBilling(ctx context.Context, account 
 	defer func() { _ = resp.Body.Close() }()
 	result.status = resp.StatusCode
 	result.retryAfter = retryAfter(resp.Header, now)
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, upstreamBillingProbeMaxBodyBytes+1))
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
 	if readErr != nil {
 		return result, errors.New("response_read_failed")
 	}
-	if len(body) > upstreamBillingProbeMaxBodyBytes {
+	if int64(len(body)) > maxBodyBytes {
 		return result, errors.New("response_too_large")
 	}
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
@@ -720,6 +827,42 @@ func (s *UpstreamBillingProbeService) fetchBilling(ctx context.Context, account 
 	}
 	result.body = body
 	return result, nil
+}
+
+func (s *UpstreamBillingProbeService) fetchBilling(ctx context.Context, account *Account, includeGroup bool, now time.Time) (upstreamBillingReply, error) {
+	target, err := s.resolveProbeTarget(account)
+	if err != nil {
+		return upstreamBillingReply{}, err
+	}
+	probeURL := buildOpenAIEndpointURL(target.normalizedBaseURL, "/v1/sub2api/billing")
+	if includeGroup {
+		if parsed, parseErr := url.Parse(probeURL); parseErr == nil {
+			query := parsed.Query()
+			query.Set("include", "group")
+			parsed.RawQuery = query.Encode()
+			probeURL = parsed.String()
+		}
+	}
+	return s.doProbeGET(ctx, account, target, probeURL, upstreamBillingProbeMaxBodyBytes, now)
+}
+
+func (s *UpstreamBillingProbeService) fetchUpstreamUsage(ctx context.Context, account *Account, now time.Time) (*UpstreamSub2APIUsageData, error) {
+	target, err := s.resolveProbeTarget(account)
+	if err != nil {
+		return nil, err
+	}
+	probeURL := buildOpenAIEndpointURL(target.normalizedBaseURL, "/v1/usage")
+	if parsed, parseErr := url.Parse(probeURL); parseErr == nil {
+		query := parsed.Query()
+		query.Set("days", "1")
+		parsed.RawQuery = query.Encode()
+		probeURL = parsed.String()
+	}
+	reply, err := s.doProbeGET(ctx, account, target, probeURL, upstreamBillingUsageMaxBodyBytes, now)
+	if err != nil {
+		return nil, err
+	}
+	return parseUpstreamSub2APIUsageResponse(reply.body, now)
 }
 
 // PreviewGroup fetches only the display text for the account editor. It does not persist probe results.
@@ -797,6 +940,7 @@ func (s *UpstreamBillingProbeService) probeLoadedAccount(ctx context.Context, ac
 	if err != nil {
 		return s.persistProbeFailure(ctx, account, intervalMinutes, now, reply.status, "invalid_response", reply.retryAfter)
 	}
+	previous := decodeUpstreamBillingProbeSnapshot(account.Extra)
 	snapshot := &UpstreamBillingProbeSnapshot{
 		Status:        UpstreamBillingProbeStatusOK,
 		Data:          data,
@@ -805,6 +949,19 @@ func (s *UpstreamBillingProbeService) probeLoadedAccount(ctx context.Context, ac
 		LastAttemptAt: now,
 		NextProbeAt:   now.Add(nextProbeDelay(intervalMinutes, 0)),
 		HTTPStatus:    reply.status,
+	}
+	if previous != nil {
+		snapshot.Usage = previous.Usage
+	}
+	// 如果该账号之前已经成功拉取过上游 /v1/usage（例如在账号页触发过同步），
+	// 则在每次周期/手动倍率探测成功时顺带刷新最新订阅/余额用量，保持数据新鲜；
+	// 失败时保留旧快照，不影响倍率探测结果。
+	if previous != nil && previous.Usage != nil {
+		if usage, usageErr := s.fetchUpstreamUsage(ctx, account, now); usageErr == nil && usage != nil {
+			snapshot.Usage = usage
+		} else if errors.Is(usageErr, ErrUpstreamBillingProbeIdentityChanged) {
+			return nil, usageErr
+		}
 	}
 	// 账号级值域与精度只在真要写回时才有影响：只观察上游声明、未开启同步的
 	// 账号不因声明值不适配 accounts.rate_multiplier 而被记成探测失败并进入
@@ -846,6 +1003,39 @@ func (s *UpstreamBillingProbeService) probeLoadedAccount(ctx context.Context, ac
 	return snapshot, nil
 }
 
+func (s *UpstreamBillingProbeService) probeLoadedAccountUsage(ctx context.Context, account *Account, intervalMinutes int) (*UpstreamBillingProbeSnapshot, error) {
+	now := s.currentTime().UTC()
+	usage, err := s.fetchUpstreamUsage(ctx, account, now)
+	if errors.Is(err, ErrUpstreamBillingProbeIdentityChanged) {
+		return nil, err
+	}
+	if err != nil {
+		if errors.Is(err, errBillingUnsupported) {
+			return nil, infraerrors.BadRequest("UPSTREAM_USAGE_UNSUPPORTED", "Upstream does not support /v1/usage")
+		}
+		return nil, infraerrors.New(http.StatusBadGateway, "UPSTREAM_USAGE_PROBE_FAILED", "Could not fetch usage from the upstream")
+	}
+	previous := decodeUpstreamBillingProbeSnapshot(account.Extra)
+	var snapshot *UpstreamBillingProbeSnapshot
+	if previous != nil {
+		cloned := *previous
+		snapshot = &cloned
+	} else {
+		// 尚未探测过 /v1/sub2api/billing 时，NextProbeAt 置为 now，避免阻塞后续自动倍率探测。
+		snapshot = &UpstreamBillingProbeSnapshot{
+			Status:        UpstreamBillingProbeStatusOK,
+			LastAttemptAt: now,
+			NextProbeAt:   now,
+			HTTPStatus:    http.StatusOK,
+		}
+	}
+	snapshot.Usage = usage
+	if err := s.updateSnapshot(ctx, account, snapshot, nil, BillingGroupInfo{}); err != nil {
+		return nil, err
+	}
+	return snapshot, nil
+}
+
 func (s *UpstreamBillingProbeService) persistProbeFailure(
 	ctx context.Context,
 	account *Account,
@@ -876,6 +1066,7 @@ func (s *UpstreamBillingProbeService) persistProbeFailure(
 	}
 	if previous != nil {
 		snapshot.Data = previous.Data
+		snapshot.Usage = previous.Usage
 		snapshot.ReceivedAt = previous.ReceivedAt
 		snapshot.FreshUntil = previous.FreshUntil
 		if snapshot.FreshUntil == nil && previous.Status == UpstreamBillingProbeStatusOK && previous.ReceivedAt != nil {
@@ -980,6 +1171,202 @@ func parseUpstreamBillingProbeResponse(body []byte) (map[string]any, error) {
 		return nil, fmt.Errorf("inconsistent effective billing multiplier")
 	}
 	return data, nil
+}
+
+type upstreamSub2APIUsageRawResponse struct {
+	Mode      string   `json:"mode"`
+	PlanName  string   `json:"planName"`
+	Unit      string   `json:"unit"`
+	Status    string   `json:"status"`
+	Remaining *float64 `json:"remaining"`
+	Balance   *float64 `json:"balance"`
+	ExpiresAt *string  `json:"expires_at"`
+	Quota     *struct {
+		Limit     *float64 `json:"limit"`
+		Used      *float64 `json:"used"`
+		Remaining *float64 `json:"remaining"`
+		Unit      string   `json:"unit"`
+	} `json:"quota"`
+	RateLimits []struct {
+		Window      string   `json:"window"`
+		Limit       *float64 `json:"limit"`
+		Used        *float64 `json:"used"`
+		Remaining   *float64 `json:"remaining"`
+		WindowStart *string  `json:"window_start"`
+		ResetAt     *string  `json:"reset_at"`
+	} `json:"rate_limits"`
+	Subscription *struct {
+		DailyUsageUSD     *float64 `json:"daily_usage_usd"`
+		WeeklyUsageUSD    *float64 `json:"weekly_usage_usd"`
+		MonthlyUsageUSD   *float64 `json:"monthly_usage_usd"`
+		DailyLimitUSD     *float64 `json:"daily_limit_usd"`
+		WeeklyLimitUSD    *float64 `json:"weekly_limit_usd"`
+		MonthlyLimitUSD   *float64 `json:"monthly_limit_usd"`
+		WeeklyWindowStart *string  `json:"weekly_window_start"`
+		ExpiresAt         *string  `json:"expires_at"`
+	} `json:"subscription"`
+}
+
+func sanitizeProbeText(raw string, maxBytes int) string {
+	if !utf8.ValidString(raw) {
+		return ""
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	for _, r := range trimmed {
+		if unicode.IsControl(r) {
+			return ""
+		}
+	}
+	if maxBytes > 0 && len(trimmed) > maxBytes {
+		return ""
+	}
+	return trimmed
+}
+
+func isValidFiniteNumber(v *float64) bool {
+	return v != nil && !math.IsNaN(*v) && !math.IsInf(*v, 0)
+}
+
+func isValidNonNegativeNumber(v *float64) bool {
+	return isValidFiniteNumber(v) && *v >= 0
+}
+
+func parseOptionalRFC3339(raw *string) *time.Time {
+	if raw == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(*raw)
+	if trimmed == "" {
+		return nil
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, trimmed)
+	if err != nil || parsed.IsZero() {
+		return nil
+	}
+	utc := parsed.UTC()
+	return &utc
+}
+
+func parseUpstreamSub2APIUsageResponse(body []byte, now time.Time) (*UpstreamSub2APIUsageData, error) {
+	var raw upstreamSub2APIUsageRawResponse
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil, err
+	}
+	mode := sanitizeProbeText(raw.Mode, 32)
+	if mode != "" && mode != "unrestricted" && mode != "quota_limited" {
+		return nil, fmt.Errorf("unexpected usage mode")
+	}
+
+	out := &UpstreamSub2APIUsageData{
+		Mode:      mode,
+		PlanName:  sanitizeProbeText(raw.PlanName, 128),
+		Unit:      sanitizeProbeText(raw.Unit, 16),
+		Status:    sanitizeProbeText(raw.Status, 32),
+		ExpiresAt: parseOptionalRFC3339(raw.ExpiresAt),
+		FetchedAt: probeTimePtr(now.UTC()),
+	}
+	hasSignal := false
+
+	if isValidFiniteNumber(raw.Remaining) {
+		val := *raw.Remaining
+		out.Remaining = &val
+		hasSignal = true
+	}
+	if isValidFiniteNumber(raw.Balance) {
+		val := *raw.Balance
+		out.Balance = &val
+		hasSignal = true
+	}
+
+	if raw.Subscription != nil {
+		sub := &UpstreamSub2APISubscription{
+			WeeklyWindowStart: parseOptionalRFC3339(raw.Subscription.WeeklyWindowStart),
+			ExpiresAt:         parseOptionalRFC3339(raw.Subscription.ExpiresAt),
+		}
+		if isValidNonNegativeNumber(raw.Subscription.DailyUsageUSD) {
+			sub.DailyUsageUSD = *raw.Subscription.DailyUsageUSD
+		}
+		if isValidNonNegativeNumber(raw.Subscription.WeeklyUsageUSD) {
+			sub.WeeklyUsageUSD = *raw.Subscription.WeeklyUsageUSD
+		}
+		if isValidNonNegativeNumber(raw.Subscription.MonthlyUsageUSD) {
+			sub.MonthlyUsageUSD = *raw.Subscription.MonthlyUsageUSD
+		}
+		if isValidNonNegativeNumber(raw.Subscription.DailyLimitUSD) && *raw.Subscription.DailyLimitUSD > 0 {
+			val := *raw.Subscription.DailyLimitUSD
+			sub.DailyLimitUSD = &val
+		}
+		if isValidNonNegativeNumber(raw.Subscription.WeeklyLimitUSD) && *raw.Subscription.WeeklyLimitUSD > 0 {
+			val := *raw.Subscription.WeeklyLimitUSD
+			sub.WeeklyLimitUSD = &val
+		}
+		if isValidNonNegativeNumber(raw.Subscription.MonthlyLimitUSD) && *raw.Subscription.MonthlyLimitUSD > 0 {
+			val := *raw.Subscription.MonthlyLimitUSD
+			sub.MonthlyLimitUSD = &val
+		}
+		out.Subscription = sub
+		hasSignal = true
+	}
+
+	if raw.Quota != nil && isValidNonNegativeNumber(raw.Quota.Limit) && *raw.Quota.Limit > 0 {
+		used := 0.0
+		if isValidNonNegativeNumber(raw.Quota.Used) {
+			used = *raw.Quota.Used
+		}
+		remaining := math.Max(0, *raw.Quota.Limit-used)
+		if isValidFiniteNumber(raw.Quota.Remaining) && *raw.Quota.Remaining >= 0 {
+			remaining = *raw.Quota.Remaining
+		}
+		out.Quota = &UpstreamSub2APIQuotaUsage{
+			Limit:     *raw.Quota.Limit,
+			Used:      used,
+			Remaining: remaining,
+			Unit:      sanitizeProbeText(raw.Quota.Unit, 16),
+		}
+		hasSignal = true
+	}
+
+	if len(raw.RateLimits) > 0 {
+		limitCount := len(raw.RateLimits)
+		if limitCount > 8 {
+			limitCount = 8
+		}
+		windows := make([]UpstreamSub2APIRateLimitWindow, 0, limitCount)
+		for _, item := range raw.RateLimits[:limitCount] {
+			window := sanitizeProbeText(item.Window, 16)
+			if window == "" || !isValidNonNegativeNumber(item.Limit) || *item.Limit <= 0 {
+				continue
+			}
+			used := 0.0
+			if isValidNonNegativeNumber(item.Used) {
+				used = *item.Used
+			}
+			remaining := math.Max(0, *item.Limit-used)
+			if isValidFiniteNumber(item.Remaining) && *item.Remaining >= 0 {
+				remaining = *item.Remaining
+			}
+			windows = append(windows, UpstreamSub2APIRateLimitWindow{
+				Window:      window,
+				Limit:       *item.Limit,
+				Used:        used,
+				Remaining:   remaining,
+				WindowStart: parseOptionalRFC3339(item.WindowStart),
+				ResetAt:     parseOptionalRFC3339(item.ResetAt),
+			})
+		}
+		if len(windows) > 0 {
+			out.RateLimits = windows
+			hasSignal = true
+		}
+	}
+
+	if !hasSignal {
+		return nil, fmt.Errorf("empty upstream usage payload")
+	}
+	return out, nil
 }
 
 func upstreamBillingRateAt(data map[string]any, now time.Time) (float64, bool) {

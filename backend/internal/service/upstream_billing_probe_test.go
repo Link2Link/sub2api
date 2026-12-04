@@ -1374,3 +1374,168 @@ func TestUpstreamBillingGroupInfoNeverReturnsTextPostgresRejects(t *testing.T) {
 	got := upstreamBillingGroupInfo([]byte(`{"group_name":"  标准组 🚀 ","group_description":"支持推理模型\r\n第二行"}`))
 	require.Equal(t, BillingGroupInfo{Name: "标准组 🚀", Description: "支持推理模型\r\n第二行"}, got)
 }
+
+func TestUpstreamBillingProbeAccountUsageSubscription(t *testing.T) {
+	fixedNow := time.Date(2026, time.July, 13, 10, 0, 0, 0, time.UTC)
+	existingBilling := map[string]any{
+		"status": UpstreamBillingProbeStatusOK,
+		"data": map[string]any{
+			"object":                    "sub2api.key_billing",
+			"schema_version":            1,
+			"billing_scope":             "token",
+			"group_rate_multiplier":     0.8,
+			"resolved_rate_multiplier":  0.8,
+			"peak_rate_enabled":         false,
+			"effective_rate_multiplier": 0.8,
+			"observed_at":               "2026-07-13T09:00:00Z",
+		},
+		"received_at":     "2026-07-13T09:00:00Z",
+		"fresh_until":     "2026-07-13T10:00:00Z",
+		"last_attempt_at": "2026-07-13T09:00:00Z",
+		"next_probe_at":   "2026-07-13T09:30:00Z",
+	}
+	account := &Account{
+		ID:          77,
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeAPIKey,
+		Status:      StatusActive,
+		Concurrency: 2,
+		Credentials: map[string]any{
+			"api_key":  "sk-vps2-key",
+			"base_url": "https://vps2.example/v1",
+		},
+		Extra: map[string]any{
+			UpstreamBillingProbeEnabledExtraKey: true,
+			UpstreamBillingProbeExtraKey:        existingBilling,
+		},
+	}
+	repo := &upstreamBillingProbeAccountRepo{accounts: map[int64]*Account{account.ID: account}}
+	usageBody := `{
+		"mode": "unrestricted",
+		"isValid": true,
+		"planName": "Claude Pro 订阅",
+		"remaining": 42.5,
+		"unit": "USD",
+		"subscription": {
+			"daily_usage_usd": 7.5,
+			"weekly_usage_usd": 25.0,
+			"monthly_usage_usd": 60.0,
+			"daily_limit_usd": 50.0,
+			"weekly_limit_usd": 100.0,
+			"monthly_limit_usd": 300.0,
+			"weekly_window_start": "2026-07-10T00:00:00Z",
+			"expires_at": "2026-08-01T00:00:00Z"
+		}
+	}`
+	upstream := &httpUpstreamRecorder{resp: &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(usageBody)),
+	}}
+	svc := newUpstreamBillingProbeTestService(repo, upstream, &upstreamBillingProbeSettingRepo{})
+	svc.now = func() time.Time { return fixedNow }
+
+	snapshot, err := svc.ProbeAccountUsage(context.Background(), account.ID)
+	require.NoError(t, err)
+	require.NotNil(t, snapshot)
+	require.Equal(t, "https://vps2.example/v1/usage?days=1", upstream.lastReq.URL.String())
+	require.Equal(t, "Bearer sk-vps2-key", upstream.lastReq.Header.Get("Authorization"))
+	require.Equal(t, 0.8, snapshot.Data["resolved_rate_multiplier"])
+	require.NotNil(t, snapshot.Usage)
+	require.Equal(t, "unrestricted", snapshot.Usage.Mode)
+	require.Equal(t, "Claude Pro 订阅", snapshot.Usage.PlanName)
+	require.NotNil(t, snapshot.Usage.Remaining)
+	require.Equal(t, 42.5, *snapshot.Usage.Remaining)
+	require.NotNil(t, snapshot.Usage.Subscription)
+	require.Equal(t, 7.5, snapshot.Usage.Subscription.DailyUsageUSD)
+	require.NotNil(t, snapshot.Usage.Subscription.DailyLimitUSD)
+	require.Equal(t, 50.0, *snapshot.Usage.Subscription.DailyLimitUSD)
+	require.NotNil(t, snapshot.Usage.Subscription.WeeklyLimitUSD)
+	require.Equal(t, 100.0, *snapshot.Usage.Subscription.WeeklyLimitUSD)
+	require.NotNil(t, snapshot.Usage.Subscription.MonthlyLimitUSD)
+	require.Equal(t, 300.0, *snapshot.Usage.Subscription.MonthlyLimitUSD)
+	require.NotNil(t, snapshot.Usage.Subscription.WeeklyWindowStart)
+	require.NotNil(t, snapshot.Usage.Subscription.ExpiresAt)
+	require.NotNil(t, snapshot.Usage.FetchedAt)
+	require.Equal(t, fixedNow, *snapshot.Usage.FetchedAt)
+
+	persisted := decodeUpstreamBillingProbeSnapshot(account.Extra)
+	require.NotNil(t, persisted)
+	require.NotNil(t, persisted.Usage)
+	require.Equal(t, "Claude Pro 订阅", persisted.Usage.PlanName)
+}
+
+func TestUpstreamBillingProbeRefreshesUsageWhenPreviouslyObserved(t *testing.T) {
+	fixedNow := time.Date(2026, time.July, 13, 12, 0, 0, 0, time.UTC)
+	rem := 10.0
+	account := &Account{
+		ID:          78,
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeAPIKey,
+		Status:      StatusActive,
+		Concurrency: 1,
+		Credentials: map[string]any{
+			"api_key":  "sk-vps2-key",
+			"base_url": "https://vps2.example/v1",
+		},
+		Extra: map[string]any{
+			UpstreamBillingProbeEnabledExtraKey: true,
+			UpstreamBillingProbeExtraKey: &UpstreamBillingProbeSnapshot{
+				Status:        UpstreamBillingProbeStatusOK,
+				LastAttemptAt: fixedNow.Add(-time.Hour),
+				NextProbeAt:   fixedNow.Add(-time.Minute),
+				Usage: &UpstreamSub2APIUsageData{
+					Mode:      "unrestricted",
+					PlanName:  "Old Plan",
+					Remaining: &rem,
+				},
+			},
+		},
+	}
+	repo := &upstreamBillingProbeAccountRepo{accounts: map[int64]*Account{account.ID: account}}
+	billingBody := `{
+		"object":"sub2api.key_billing",
+		"schema_version":1,
+		"billing_scope":"token",
+		"group_rate_multiplier":0.5,
+		"resolved_rate_multiplier":0.5,
+		"peak_rate_enabled":false,
+		"effective_rate_multiplier":0.5,
+		"observed_at":"2026-07-13T12:00:00Z"
+	}`
+	usageBody := `{
+		"mode": "quota_limited",
+		"status": "active",
+		"remaining": 15.0,
+		"unit": "USD",
+		"quota": {"limit": 20.0, "used": 5.0, "remaining": 15.0, "unit": "USD"},
+		"rate_limits": [{"window": "5h", "limit": 10.0, "used": 2.5, "remaining": 7.5, "reset_at": "2026-07-13T17:00:00Z"}]
+	}`
+	upstream := &httpUpstreamRecorder{responses: []*http.Response{
+		{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(billingBody)),
+		},
+		{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(usageBody)),
+		},
+	}}
+	svc := newUpstreamBillingProbeTestService(repo, upstream, &upstreamBillingProbeSettingRepo{})
+	svc.now = func() time.Time { return fixedNow }
+
+	snapshot, err := svc.ProbeAccount(context.Background(), account.ID)
+	require.NoError(t, err)
+	require.Len(t, upstream.requests, 2)
+	require.Equal(t, "https://vps2.example/v1/sub2api/billing", upstream.requests[0].URL.String())
+	require.Equal(t, "https://vps2.example/v1/usage?days=1", upstream.requests[1].URL.String())
+	require.NotNil(t, snapshot.Usage)
+	require.Equal(t, "quota_limited", snapshot.Usage.Mode)
+	require.NotNil(t, snapshot.Usage.Quota)
+	require.Equal(t, 20.0, snapshot.Usage.Quota.Limit)
+	require.Equal(t, 5.0, snapshot.Usage.Quota.Used)
+	require.Len(t, snapshot.Usage.RateLimits, 1)
+	require.Equal(t, "5h", snapshot.Usage.RateLimits[0].Window)
+}

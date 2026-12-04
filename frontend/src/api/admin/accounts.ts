@@ -1072,6 +1072,11 @@ export async function probeUpstreamBilling(id: number): Promise<UpstreamBillingP
   return data
 }
 
+export async function probeUpstreamUsage(id: number): Promise<UpstreamBillingProbeResult> {
+  const { data } = await apiClient.post<UpstreamBillingProbeResult>(`/admin/accounts/${id}/upstream-billing-probe/usage`)
+  return data
+}
+
 export type UpstreamGroupSource = { account_id: number } | {
   platform: string
   base_url: string
@@ -1230,6 +1235,7 @@ export const accountsAPI = {
   updateUpstreamBillingProbeSettings,
   setUpstreamBillingProbeEnabled,
   probeUpstreamBilling,
+  probeUpstreamUsage,
   previewUpstreamGroup,
   probeUpstreamBillingBatch,
   getOllamaCloudUsageSettings,

@@ -1111,9 +1111,51 @@ export interface UpstreamBillingData {
 
 export type UpstreamBillingProbeStatus = 'ok' | 'unsupported' | 'failed'
 
+export interface UpstreamSub2APIQuotaUsage {
+  limit: number
+  used: number
+  remaining: number
+  unit?: string
+}
+
+export interface UpstreamSub2APIRateLimitWindow {
+  window: string
+  limit: number
+  used: number
+  remaining: number
+  window_start?: string
+  reset_at?: string
+}
+
+export interface UpstreamSub2APISubscription {
+  daily_usage_usd: number
+  weekly_usage_usd: number
+  monthly_usage_usd: number
+  daily_limit_usd?: number | null
+  weekly_limit_usd?: number | null
+  monthly_limit_usd?: number | null
+  weekly_window_start?: string | null
+  expires_at?: string | null
+}
+
+export interface UpstreamSub2APIUsageData {
+  mode?: 'unrestricted' | 'quota_limited' | string
+  plan_name?: string
+  unit?: string
+  status?: string
+  remaining?: number | null
+  balance?: number | null
+  quota?: UpstreamSub2APIQuotaUsage | null
+  rate_limits?: UpstreamSub2APIRateLimitWindow[]
+  subscription?: UpstreamSub2APISubscription | null
+  expires_at?: string | null
+  fetched_at?: string | null
+}
+
 export interface UpstreamBillingProbeSnapshot {
   status: UpstreamBillingProbeStatus
   data?: UpstreamBillingData
+  usage?: UpstreamSub2APIUsageData | null
   received_at?: string
   fresh_until?: string
   last_attempt_at: string

@@ -92,6 +92,24 @@ func (h *AccountHandler) ProbeUpstreamBilling(c *gin.Context) {
 	response.Success(c, service.UpstreamBillingProbeResult{AccountID: accountID, Snapshot: snapshot})
 }
 
+func (h *AccountHandler) ProbeUpstreamUsage(c *gin.Context) {
+	if h.upstreamBillingProbe == nil {
+		response.ErrorFrom(c, service.ErrUpstreamBillingProbeUnavailable)
+		return
+	}
+	accountID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || accountID <= 0 {
+		response.BadRequest(c, "Invalid account ID")
+		return
+	}
+	snapshot, err := h.upstreamBillingProbe.ProbeAccountUsage(c.Request.Context(), accountID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, service.UpstreamBillingProbeResult{AccountID: accountID, Snapshot: snapshot})
+}
+
 // PreviewUpstreamGroup reads the saved account's connection or the editor's draft credentials.
 func (h *AccountHandler) PreviewUpstreamGroup(c *gin.Context) {
 	if h.upstreamBillingProbe == nil {
