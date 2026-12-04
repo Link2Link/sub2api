@@ -47,6 +47,7 @@ var antigravityUnifiedTierFamilies = map[string]bool{
 	"gemini-3.7-flash":  true,
 	"gemini-3.8-flash":  true,
 	"gemini-4-argon":    true,
+	"gemini-4-carbon":   true,
 	"gemini-4-hydrogen": true,
 	"gemini-4-neon":     true,
 	"claude-opus-5-5":   true,
@@ -62,6 +63,7 @@ var antigravityBuiltinTierModels = map[string]bool{
 	"gemini-4-hydrogen-xhigh": true, "gemini-4-hydrogen-high": true, "gemini-4-hydrogen-medium": true, "gemini-4-hydrogen-low": true,
 	"gemini-4-neon-xhigh": true, "gemini-4-neon-high": true, "gemini-4-neon-medium": true, "gemini-4-neon-low": true,
 	"gemini-4-argon-high": true, "gemini-4-argon-medium": true, "gemini-4-argon-low": true,
+	"gemini-4-carbon-high": true, "gemini-4-carbon-medium": true, "gemini-4-carbon-low": true,
 	"claude-opus-5-5-high": true, "claude-opus-5-5-medium": true, "claude-opus-5-5-low": true,
 	"claude-sonnet-5-5-high": true, "claude-sonnet-5-5-medium": true, "claude-sonnet-5-5-low": true,
 }
