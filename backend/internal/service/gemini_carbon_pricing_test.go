@@ -73,4 +73,16 @@ func TestDefaultPricingIncludesGeminiCarbon(t *testing.T) {
 	require.Equal(t, float64(1048576), catalog["gemini-4-carbon"]["max_input_tokens"])
 	require.Equal(t, float64(65536), catalog["gemini-4-carbon"]["max_output_tokens"])
 	require.Equal(t, float64(65536), catalog["gemini-4-carbon"]["max_tokens"])
+
+	neon := svc.GetIdentifiedModelPricing("gemini-4-neon-xhigh")
+	require.NotNil(t, neon)
+	require.InDelta(t, 3e-6, neon.InputCostPerToken, 1e-15)
+	require.InDelta(t, 15e-6, neon.OutputCostPerToken, 1e-15)
+	require.InDelta(t, 0.15e-6, neon.CacheReadInputTokenCost, 1e-15)
+	agPlatform, ok := domain.LookupPlatform(domain.PlatformAntigravity)
+	require.True(t, ok)
+	agModels := svc.ListModelNamesForPlatform(agPlatform)
+	require.Contains(t, agModels, "gemini-4-carbon")
+	require.Contains(t, agModels, "gemini-4-hydrogen")
+	require.Contains(t, agModels, "gemini-4-neon")
 }

@@ -1067,11 +1067,13 @@ func TestListModelNamesForPlatform_AntigravityIncludesCatalogedGeminiMappings(t 
 		"claude-sonnet-4-6":    {LiteLLMProvider: "anthropic"},
 		"gemini-2.5-pro":       {LiteLLMProvider: "vertex_ai-language-models"},
 		"gemini-4-carbon":      {LiteLLMProvider: "gemini"},
+		"gemini-4-hydrogen":    {LiteLLMProvider: "gemini"},
+		"gemini-4-neon":        {LiteLLMProvider: "gemini"},
 		"gemini-embedding-001": {LiteLLMProvider: "vertex_ai-embedding-models"},
 	}}
 	platform, ok := domain.LookupPlatform(domain.PlatformAntigravity)
 	require.True(t, ok)
-	require.Equal(t, []string{"claude-sonnet-4-6", "gemini-2.5-pro", "gemini-4-carbon"}, svc.ListModelNamesForPlatform(platform))
+	require.Equal(t, []string{"claude-sonnet-4-6", "gemini-2.5-pro", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"}, svc.ListModelNamesForPlatform(platform))
 	platform, ok = domain.LookupPlatform(domain.PlatformAnthropic)
 	require.True(t, ok)
 	require.Equal(t, []string{"claude-sonnet-4-6"}, svc.ListModelNamesForPlatform(platform))
@@ -1529,7 +1531,7 @@ func TestMiniMaxM4AndM31FlashPricingCatalogFallback(t *testing.T) {
 		"minimax-m4": map[string]any{
 			"input_cost_per_token": 1.2e-6, "output_cost_per_token": 4.5e-6,
 			"cache_read_input_token_cost": 0.08e-6,
-			"litellm_provider": "minimax", "mode": "chat",
+			"litellm_provider":            "minimax", "mode": "chat",
 		},
 	})
 	require.NoError(t, err)
