@@ -157,45 +157,70 @@ func (s *AntigravityGatewayService) validateAntigravityCompatAccount(c *gin.Cont
 }
 
 func convertAntigravityCompatResponsesToAnthropic(request *apicompat.ResponsesRequest) (*apicompat.AnthropicRequest, error) {
-	request.Instructions = antigravity.NeutralizeSystemIdentity(request.Instructions)
-	neutralizeText := func(path string, text gjson.Result) error {
-		if text.Type != gjson.String {
-			return nil
-		}
-		neutral := antigravity.NeutralizeSystemIdentity(text.String())
-		if neutral == text.String() {
-			return nil
-		}
-		var err error
-		request.Input, err = sjson.SetBytes(request.Input, path, neutral)
-		return err
+	prepared := *request
+	prepared.Instructions = antigravity.NeutralizeSystemIdentity(request.Instructions)
+	input := gjson.ParseBytes(request.Input)
+	if !input.IsArray() {
+		return apicompat.ResponsesToAnthropicRequest(&prepared)
 	}
-	for itemIndex, item := range gjson.ParseBytes(request.Input).Array() {
+
+	// The shared Anthropic bridge collects every system/developer item into its
+	// opening prompt. Keep later instructions at their turn before tool pairing.
+	started, changed := false, false
+	items := input.Array()
+	rawItems := make([]string, len(items))
+	for i, item := range items {
+		rawItems[i] = item.Raw
 		role := item.Get("role").String()
 		if role != "system" && role != "developer" {
+			started = true
 			continue
 		}
-		content := item.Get("content")
-		path := fmt.Sprintf("%d.content", itemIndex)
-		if content.Type == gjson.String {
-			if err := neutralizeText(path, content); err != nil {
-				return nil, err
+		text, normalized := antigravityCompatInstructionText(item.Get("content"))
+		if !started && !normalized {
+			continue
+		}
+		if started {
+			role = "user"
+			text = strings.TrimSpace(text)
+			if text != "" {
+				text = "<system-reminder>\n" + text + "\n</system-reminder>"
 			}
-			continue
 		}
-		if !content.IsArray() {
-			continue
+		message, err := json.Marshal(map[string]string{"type": "message", "role": role, "content": text})
+		if err != nil {
+			return nil, err
 		}
-		for partIndex, part := range content.Array() {
-			switch part.Get("type").String() {
-			case "text", "input_text", "output_text":
-				if err := neutralizeText(fmt.Sprintf("%s.%d.text", path, partIndex), part.Get("text")); err != nil {
-					return nil, err
-				}
+		rawItems[i] = string(message)
+		changed = true
+	}
+	if changed {
+		prepared.Input = []byte("[" + strings.Join(rawItems, ",") + "]")
+	}
+	return apicompat.ResponsesToAnthropicRequest(&prepared)
+}
+
+// Use the bridge's text-part ordering and separator, normalizing each block
+// separately so an identity opener in a later block is still recognized.
+func antigravityCompatInstructionText(content gjson.Result) (string, bool) {
+	if content.Type == gjson.String {
+		text := antigravity.NeutralizeSystemIdentity(content.Str)
+		return text, text != content.Str
+	}
+	var texts []string
+	changed := false
+	for _, part := range content.Array() {
+		switch part.Get("type").String() {
+		case "input_text", "output_text", "text":
+			original := part.Get("text").Str
+			text := antigravity.NeutralizeSystemIdentity(original)
+			changed = changed || text != original
+			if text != "" {
+				texts = append(texts, text)
 			}
 		}
 	}
-	return apicompat.ResponsesToAnthropicRequest(request)
+	return strings.Join(texts, "\n\n"), changed
 }
 
 func preserveChatCompletionTokenLimit(request *apicompat.ChatCompletionsRequest, claudeRequest *apicompat.AnthropicRequest) {

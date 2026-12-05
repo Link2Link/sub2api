@@ -345,6 +345,87 @@ func TestAntigravitySystemIdentityAcrossProtocols(t *testing.T) {
 	}
 }
 
+func TestAntigravityCompatMidConversationInstructions(t *testing.T) {
+	const chat = `{"model":%q,"messages":[
+		{"role":"system","content":"read only"},
+		{"role":"user","content":"inspect files"},
+		{"role":"system","content":"use the reader"},
+		{"role":"assistant","tool_calls":[{"id":"a","type":"function","function":{"name":"read_a","arguments":"{}"}},{"id":"b","type":"function","function":{"name":"read_b","arguments":"{}"}}]},
+		{"role":"tool","tool_call_id":"b","content":"result B"},
+		{"role":"tool","tool_call_id":"a","content":"result A"},
+		{"role":"developer","content":[{"type":"text","text":"edits permitted"},{"type":"text","text":"only file A"}]},
+		{"role":"user","content":"proceed"}]}`
+	const responses = `{"model":%q,"instructions":"request-wide rule","input":[
+		{"role":"developer","content":"read only"},
+		{"role":"user","content":"inspect files"},
+		{"role":"system","content":"use the reader"},
+		{"type":"function_call","call_id":"a","name":"read_a","arguments":"{}"},
+		{"type":"function_call","call_id":"b","name":"read_b","arguments":"{}"},
+		{"role":"developer","content":[{"type":"input_text","text":"edits permitted"},{"type":"input_text","text":"only file A"}]},
+		{"type":"function_call_output","call_id":"b","output":"result B"},
+		{"type":"function_call_output","call_id":"a","output":"result A"},
+		{"role":"user","content":"proceed"}]}`
+	for _, protocol := range []struct{ path, body string }{{"/v1/chat/completions", chat}, {"/v1/responses", responses}} {
+		for _, model := range []string{"gemini-3.1-pro-high", "claude-sonnet-4-6"} {
+			for _, asUser := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s/%s/as_user=%t", protocol.path, model, asUser), func(t *testing.T) {
+					var forwarded []byte
+					upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{antigravityCompatSuccessResponse()}, onCall: func(req *http.Request, _ *queuedHTTPUpstreamStub) {
+						var err error
+						forwarded, err = io.ReadAll(req.Body)
+						require.NoError(t, err)
+					}}
+					svc := newAntigravityCompatServiceWithSettings(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, upstream, systemPromptAsUserSettings(asUser))
+					body := []byte(fmt.Sprintf(protocol.body, model))
+					c, _ := newAntigravityCompatContext(http.MethodPost, protocol.path, body)
+					account := newAntigravityCompatAccount(AccountTypeOAuth)
+					var err error
+					if protocol.path == "/v1/responses" {
+						_, err = svc.ForwardAsResponses(context.Background(), c, account, body, nil)
+					} else {
+						_, err = svc.ForwardAsChatCompletions(context.Background(), c, account, body, nil)
+					}
+					require.NoError(t, err)
+					turns := gjson.GetBytes(forwarded, "request.contents").Array()
+					opening := gjson.GetBytes(forwarded, "request.systemInstruction.parts").Raw
+					if asUser {
+						require.NotEmpty(t, turns)
+						require.NotContains(t, opening, "read only")
+						opening = turns[0].Raw
+						turns = turns[1:]
+					}
+					require.Contains(t, opening, "read only")
+					if protocol.path == "/v1/responses" {
+						require.Contains(t, opening, "request-wide rule")
+					}
+					require.NotContains(t, opening, "use the reader")
+					require.NotContains(t, opening, "edits permitted")
+					require.GreaterOrEqual(t, len(turns), 3)
+					require.Equal(t, "user", turns[0].Get("role").String())
+					require.Equal(t, "inspect files", turns[0].Get("parts.0.text").String())
+					require.Equal(t, "<system-reminder>\nuse the reader\n</system-reminder>", turns[0].Get("parts.1.text").String())
+					require.Equal(t, "model", turns[1].Get("role").String())
+					// Gemini emits tool results in their own user content. Claude can
+					// combine results and the following text in a single user content.
+					var followup []gjson.Result
+					for _, turn := range turns[2:] {
+						require.Equal(t, "user", turn.Get("role").String())
+						followup = append(followup, turn.Get("parts").Array()...)
+					}
+					require.Len(t, followup, 4)
+					for i, tool := range []struct{ name, result string }{{"read_a", "result A"}, {"read_b", "result B"}} {
+						require.Equal(t, tool.name, turns[1].Get(fmt.Sprintf("parts.%d.functionCall.name", i)).String())
+						require.Equal(t, tool.name, followup[i].Get("functionResponse.name").String())
+						require.Contains(t, followup[i].Get("functionResponse.response").Raw, tool.result)
+					}
+					require.Equal(t, "<system-reminder>\nedits permitted\n\nonly file A\n</system-reminder>", followup[2].Get("text").String())
+					require.Equal(t, "proceed", followup[3].Get("text").String())
+				})
+			}
+		}
+	}
+}
+
 func TestAntigravitySystemIdentityMultipleBlocksForward(test *testing.T) {
 	gin.SetMode(gin.TestMode)
 	const model = "gemini-3.1-pro-high"
