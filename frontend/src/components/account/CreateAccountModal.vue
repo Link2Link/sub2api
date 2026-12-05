@@ -1545,6 +1545,11 @@
             }}</span>
           </label>
         </div>
+        <div class="mt-4">
+          <label class="input-label">{{ t('admin.accounts.modelWhitelist') }}</label>
+          <ModelWhitelistSelector v-model="claudeCodeAllowedModels" platform="anthropic" />
+          <p class="input-hint">{{ t('admin.accounts.selectAllowedModels') }}</p>
+        </div>
       </div>
 
       <!-- API Key input (only for apikey type, excluding Antigravity which has its own fields) -->
@@ -4772,6 +4777,8 @@ const modelMappings = ref<ModelMapping[]>([])
 const openAICompactModelMappings = ref<ModelMapping[]>([])
 const modelRestrictionMode = ref<'whitelist' | 'mapping'>('whitelist')
 const allowedModels = ref<string[]>([])
+// Claude Code is unrestricted until the administrator selects a model.
+const claudeCodeAllowedModels = ref<string[]>([])
 const upstreamModelsPreviewed = ref(false)
 const DEFAULT_POOL_MODE_RETRY_COUNT = 3
 const MAX_POOL_MODE_RETRY_COUNT = 10
@@ -5799,6 +5806,7 @@ const resetForm = () => {
   openAICompactModelMappings.value = []
   modelRestrictionMode.value = 'whitelist'
   allowedModels.value = [...claudeModels] // Default fill related models
+  claudeCodeAllowedModels.value = []
 
   antigravityModelRestrictionMode.value = 'mapping'
   antigravityWhitelistModels.value = []
@@ -7408,6 +7416,14 @@ const handleGrokExchange = async (authCode: string) => {
   }
 }
 
+const buildClaudeCodeCredentials = (tokenInfo: Record<string, unknown>) => {
+  const credentials = { ...tokenInfo }
+  const mapping = buildModelMappingObject('whitelist', claudeCodeAllowedModels.value, [])
+  if (mapping) credentials.model_mapping = mapping
+  applyInterceptWarmup(credentials, interceptWarmupRequests.value, 'create')
+  return credentials
+}
+
 // Anthropic OAuth 授权码兑换
 const handleAnthropicExchange = async (authCode: string) => {
   if (!authCode.trim() || !oauth.sessionId.value) return
@@ -7486,8 +7502,7 @@ const handleAnthropicExchange = async (authCode: string) => {
       extra.custom_base_url = customBaseUrl.value.trim()
     }
 
-    const credentials: Record<string, unknown> = { ...tokenInfo }
-    applyInterceptWarmup(credentials, interceptWarmupRequests.value, 'create')
+    const credentials = buildClaudeCodeCredentials(tokenInfo)
     await createAccountAndFinish(form.platform, addMethod.value as AccountType, credentials, extra)
   } catch (error: any) {
     oauth.error.value = error.response?.data?.detail || t('admin.accounts.oauth.authFailed')
@@ -7613,8 +7628,7 @@ const handleCookieAuth = async (sessionKey: string) => {
 
         const accountName = keys.length > 1 ? `${form.name} #${i + 1}` : form.name
 
-        const credentials: Record<string, unknown> = { ...tokenInfo }
-        applyInterceptWarmup(credentials, interceptWarmupRequests.value, 'create')
+        const credentials = buildClaudeCodeCredentials(tokenInfo)
         if (tempUnschedEnabled.value) {
           credentials.temp_unschedulable_enabled = true
           credentials.temp_unschedulable_rules = tempUnschedPayload

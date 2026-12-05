@@ -15,6 +15,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/domain"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai_compat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/typesafe"
@@ -965,6 +966,15 @@ func (a *Account) isModelMappingSupported(requestedModel string) bool {
 		return true
 	}
 	normalized := normalizeRequestedModelForLookup(a.Platform, requestedModel)
+	if a.IsAnthropicOAuthOrSetupToken() {
+		// Claude Code accepts both the short ID and the dated upstream ID for these models.
+		upstream := claude.NormalizeModelID(normalized)
+		short := claude.DenormalizeModelID(upstream)
+		if short != upstream {
+			_, shortAllowed := mapping[short]
+			return shortAllowed || mappingSupportsRequestedModel(mapping, upstream)
+		}
+	}
 	return normalized != requestedModel && mappingSupportsRequestedModel(mapping, normalized)
 }
 

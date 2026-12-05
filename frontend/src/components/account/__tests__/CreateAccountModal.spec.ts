@@ -47,6 +47,8 @@ vi.mock('@/api/admin', () => ({
   adminAPI: {
     accounts: {
       create: createAccountMock,
+      generateAuthUrl: vi.fn().mockResolvedValue({ auth_url: 'https://example.test/auth', session_id: 'test-session' }),
+      exchangeCode: vi.fn().mockResolvedValue({ access_token: 'test-token' }),
       probeUpstreamBilling: probeUpstreamBillingMock,
       previewUpstreamGroup,
       syncUpstreamModels: syncUpstreamModelsMock,
@@ -96,8 +98,8 @@ const OAuthAuthorizationFlowStub = defineComponent({
     showCodexPatOption: Boolean,
     initialInputMethod: String,
   },
-  data: () => ({ inputMethod: 'manual' }),
-  emits: ['import-codex-session', 'import-codex-pat', 'validate-refresh-token'],
+  data: () => ({ inputMethod: 'manual', authCode: '' }),
+  emits: ['import-codex-session', 'import-codex-pat', 'validate-refresh-token', 'generate-url', 'cookie-auth'],
   template: `
     <div>
       <button data-testid="import-codex-session" @click="$emit('import-codex-session', 'session-json')">session</button>
@@ -204,6 +206,57 @@ async function openCodexImportStep(toggleClicks = 0) {
   await wrapper.get('form#create-account-form').trigger('submit.prevent')
   return wrapper
 }
+
+describe('CreateAccountModal Claude Code model whitelist', () => {
+  it('keeps a new Claude Code account unrestricted after switching from an API key', async () => {
+    createAccountMock.mockReset().mockResolvedValue({ id: 42, platform: 'anthropic', type: 'oauth' })
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'admin.accounts.claudeConsole')
+    wrapper.getComponent(ModelWhitelistSelectorStub).vm.$emit('update:modelValue', ['claude-opus-4-6'])
+    await selectButtonByText(wrapper, 'admin.accounts.claudeCode')
+    expect(wrapper.getComponent(ModelWhitelistSelectorStub).props('modelValue')).toEqual([])
+    await wrapper.get('[data-tour="account-form-name"]').setValue('Claude Code')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    wrapper.getComponent(OAuthAuthorizationFlowStub).vm.$emit('cookie-auth', 'test-key')
+    await flushPromises()
+    expect(createAccountMock).toHaveBeenCalledOnce()
+    expect(createAccountMock.mock.calls[0][0].credentials).not.toHaveProperty('model_mapping')
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['oauth', 'code'], ['setup-token', 'code'],
+    ['oauth', 'cookie'], ['setup-token', 'cookie'],
+  ])('persists the whitelist for %s via %s', async (type, flow) => {
+    createAccountMock.mockReset().mockResolvedValue({ id: 42, platform: 'anthropic', type })
+    const wrapper = mountModal()
+    await wrapper.get(`input[type="radio"][value="${type}"]`).setValue(true)
+    const selector = wrapper.getComponent(ModelWhitelistSelectorStub)
+    expect(selector.props('modelValue')).toEqual([])
+    expect(selector.props('platform')).toBe('anthropic')
+    expect(wrapper.text()).not.toContain('admin.accounts.modelMapping')
+    selector.vm.$emit('update:modelValue', ['claude-sonnet-4-6'])
+    await wrapper.get('[data-tour="account-form-name"]').setValue('Claude Code')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    const auth = wrapper.getComponent(OAuthAuthorizationFlowStub)
+    if (flow === 'code') {
+      await auth.setData({ authCode: 'test-code' })
+      auth.vm.$emit('generate-url')
+      await flushPromises()
+      await selectButtonByText(wrapper, 'admin.accounts.oauth.completeAuth')
+    } else {
+      auth.vm.$emit('cookie-auth', 'first-key\nsecond-key')
+    }
+    await flushPromises()
+    expect(createAccountMock).toHaveBeenCalledTimes(flow === 'cookie' ? 2 : 1)
+    for (const [payload] of createAccountMock.mock.calls) {
+      expect(payload).toMatchObject({ platform: 'anthropic', type, credentials: {
+        access_token: 'test-token', model_mapping: { 'claude-sonnet-4-6': 'claude-sonnet-4-6' },
+      } })
+    }
+    wrapper.unmount()
+  })
+})
 
 describe('CreateAccountModal OpenAI long-context billing', () => {
   beforeEach(() => {

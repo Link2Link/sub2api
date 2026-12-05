@@ -338,6 +338,28 @@ describe('EditAccountModal', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it.each(['oauth', 'setup-token'])('loads, updates and clears a Claude Code %s model whitelist', async (type) => {
+    const account = { ...buildAccount(), platform: 'anthropic', type, credentials: {
+      scope: 'test-scope', model_mapping: { 'claude-opus-*': 'claude-opus-4-6', 'claude-sonnet-4-6': 'claude-sonnet-4-6' }
+    } }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    const selector = wrapper.getComponent(ModelWhitelistSelectorStub)
+    expect(selector.props('modelValue')).toEqual(['claude-opus-*', 'claude-sonnet-4-6'])
+    expect(wrapper.text()).not.toContain('admin.accounts.modelMapping')
+    selector.vm.$emit('update:modelValue', ['claude-opus-*', 'claude-haiku-4-5'])
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(updateAccountMock.mock.lastCall?.[1].credentials).toMatchObject({
+      scope: 'test-scope', model_mapping: { 'claude-opus-*': 'claude-opus-4-6', 'claude-haiku-4-5': 'claude-haiku-4-5' }
+    })
+    expect(updateAccountMock.mock.lastCall?.[1].credentials.model_mapping).not.toHaveProperty('claude-sonnet-4-6')
+    selector.vm.$emit('update:modelValue', [])
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(updateAccountMock.mock.lastCall?.[1].credentials.model_mapping).toEqual({})
+    wrapper.unmount()
+  })
+
   it('uses the saved connection until the administrator changes the upstream', async () => {
     const account = buildAccount()
     account.notes = 'local notes'

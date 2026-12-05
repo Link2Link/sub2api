@@ -1298,6 +1298,30 @@ func TestGatewayService_isModelSupportedByAccount(t *testing.T) {
 	}
 }
 
+func TestClaudeCodeAccountModelWhitelist(t *testing.T) {
+	svc := &GatewayService{}
+	const shortID = "claude-haiku-4-5"
+	const upstreamID = "claude-haiku-4-5-20251001"
+	for _, accountType := range []string{AccountTypeOAuth, AccountTypeSetupToken} {
+		t.Run(accountType, func(t *testing.T) {
+			for _, selected := range []string{shortID, upstreamID} {
+				account := &Account{Platform: PlatformAnthropic, Type: accountType,
+					Credentials: map[string]any{"model_mapping": map[string]any{selected: selected}},
+				}
+				for _, request := range []string{shortID, upstreamID} {
+					require.True(t, svc.isModelSupportedByAccount(account, request))
+					require.True(t, account.IsModelSupported(request))
+				}
+				require.False(t, svc.isModelSupportedByAccount(account, "claude-opus-4-6"))
+			}
+			unrestricted := &Account{Platform: PlatformAnthropic, Type: accountType,
+				Credentials: map[string]any{"model_mapping": map[string]any{}},
+			}
+			require.True(t, svc.isModelSupportedByAccount(unrestricted, "claude-opus-4-6"))
+		})
+	}
+}
+
 // TestGatewayService_selectAccountWithMixedScheduling 测试混合调度
 func TestGatewayService_selectAccountWithMixedScheduling(t *testing.T) {
 	ctx := context.Background()

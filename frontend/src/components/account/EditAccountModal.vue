@@ -889,6 +889,12 @@
         </div>
       </div>
 
+      <div v-if="isClaudeCodeAccount" class="border-t border-gray-200 pt-4 dark:border-dark-600">
+        <label class="input-label">{{ t('admin.accounts.modelWhitelist') }}</label>
+        <ModelWhitelistSelector v-model="allowedModels" platform="anthropic" />
+        <p class="input-hint">{{ t('admin.accounts.selectAllowedModels') }}</p>
+      </div>
+
       <!-- OpenAI/Grok OAuth Model Mapping (OAuth 类型没有 apikey 容器，需要独立的模型映射区域) -->
       <div
         v-if="(account.platform === 'openai' || account.platform === 'grok') && account.type === 'oauth'"
@@ -3889,6 +3895,8 @@ const isBedrockAPIKeyMode = computed(() =>
   props.account?.type === 'bedrock' &&
   (props.account?.credentials as Record<string, unknown>)?.auth_mode === 'apikey'
 )
+const isClaudeCodeAccount = computed(() => props.account?.platform === 'anthropic' &&
+  (props.account.type === 'oauth' || props.account.type === 'setup-token'))
 const modelMappings = ref<ModelMapping[]>([])
 const openAICompactModelMappings = ref<ModelMapping[]>([])
 const modelRestrictionMode = ref<'whitelist' | 'mapping'>('whitelist')
@@ -5114,7 +5122,11 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     } else {
       modelRestrictionMode.value = 'whitelist'
       modelMappings.value = []
-      allowedModels.value = []
+      // Claude Code uses mapping source IDs to select accounts, including legacy mappings.
+      const mapping = isClaudeCodeAccount.value ? credentials?.model_mapping : undefined
+      allowedModels.value = mapping && typeof mapping === 'object'
+        ? Object.entries(mapping).filter(([, target]) => typeof target === 'string').map(([model]) => model)
+        : []
     }
     poolModeEnabled.value = false
     poolModeRetryCount.value = DEFAULT_POOL_MODE_RETRY_COUNT
@@ -6059,9 +6071,17 @@ const handleSubmit = async () => {
 
       updatePayload.credentials = newCredentials
     } else {
-      // For oauth/setup-token types, only update intercept_warmup_requests if changed
-      const currentCredentials = (props.account.credentials as Record<string, unknown>) || {}
+      const currentCredentials = props.account.credentials || {}
       const newCredentials: Record<string, unknown> = { ...currentCredentials }
+      if (isClaudeCodeAccount.value && (currentCredentials.model_mapping || allowedModels.value.length)) {
+        // Keep targets for existing source IDs, including mappings created by bulk edit.
+        // Send an explicit empty mapping when clearing a redacted, otherwise empty credential set.
+        const previous = currentCredentials.model_mapping as Record<string, string> | undefined
+        newCredentials.model_mapping = Object.fromEntries(allowedModels.value.map(model => {
+          const target = previous?.[model]
+          return [model, typeof target === 'string' ? target : model]
+        }))
+      }
 
       applyInterceptWarmup(newCredentials, interceptWarmupRequests.value, 'edit')
       applyAccountSchedulingThresholdOverridePatch(newCredentials, currentCredentials)
