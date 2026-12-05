@@ -1682,7 +1682,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.SchedulingPreferSoonestReset
 		}(),
-		BackendModeEnabled:                     req.BackendModeEnabled,
+		BackendModeEnabled: req.BackendModeEnabled,
 		AllowUserViewErrorRequests: func() bool {
 			if req.AllowUserViewErrorRequests != nil {
 				return *req.AllowUserViewErrorRequests

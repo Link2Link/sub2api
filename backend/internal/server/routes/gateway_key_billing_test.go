@@ -184,7 +184,7 @@ func TestGatewayRoutesKeyBillingInfoEndToEnd(t *testing.T) {
 		require.Equal(t, "Standard", body["group_name"])
 		require.Equal(t, "共享账号", body["group_description"])
 		require.Equal(t, 0.75, body["group_rate_multiplier"])
-		require.NotContains(t, body, "group_id")
+		require.EqualValues(t, 42, body["group_id"])
 		require.NotContains(t, w.Body.String(), key)
 	})
 
