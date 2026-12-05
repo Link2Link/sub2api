@@ -44,6 +44,15 @@ func (s *GatewayService) replaceModelInBody(body []byte, newModel string) []byte
 type claudeOAuthNormalizeOptions struct {
 	injectMetadata bool
 	metadataUserID string
+	// resolvedModel is the final wire ID chosen for a Claude Code-compatible API key.
+	resolvedModel string
+}
+
+func resolveClaudeCodeCompatModel(account *Account, requested string) string {
+	if mapped, matched := account.ResolveMappedModel(requested); matched {
+		return mapped // An explicit identity mapping also pins the short ID.
+	}
+	return claude.NormalizeModelID(requested)
 }
 
 // sanitizeSystemText rewrites only the fixed OpenCode identity sentence (if present).
@@ -235,7 +244,10 @@ func normalizeClaudeOAuthRequestBody(body []byte, modelID string, opts claudeOAu
 
 	rawModel := gjson.GetBytes(out, "model")
 	if rawModel.Exists() && rawModel.Type == gjson.String {
-		normalized := claude.NormalizeModelID(rawModel.String())
+		normalized := opts.resolvedModel
+		if normalized == "" {
+			normalized = claude.NormalizeModelID(rawModel.String())
+		}
 		if normalized != rawModel.String() {
 			if next, ok := setJSONValueBytes(out, "model", normalized); ok {
 				out = next
@@ -361,8 +373,8 @@ func (s *GatewayService) buildOAuthMetadataUserID(parsed *ParsedRequest, account
 	return FormatMetadataUserID(userID, accountUUID, sessionID, uaVersion)
 }
 
-// applyClaudeCodeOAuthMimicryToBody 将"非 Claude Code 客户端 + Claude OAuth 账号"
-// 路径上原本只在 /v1/messages 里做的完整伪装应用到任意 body 上。
+// applyClaudeCodeOAuthMimicryToBody 将非 Claude Code 客户端的完整伪装应用到任意 body 上。
+// 调用方是 Claude OAuth 账号，或已开启 Claude Code 兼容模式的 Anthropic API Key 账号。
 //
 // 这是 /v1/messages 主路径上 rewriteSystemForNonClaudeCode +
 // normalizeClaudeOAuthRequestBody 流程的通用版，供 OpenAI 协议兼容层
@@ -374,7 +386,7 @@ func (s *GatewayService) buildOAuthMetadataUserID(parsed *ParsedRequest, account
 //
 // 参数：
 //   - ctx / c：用于读取指纹和 gateway settings；c 可为 nil（如 count_tokens）。
-//   - account：必须是 OAuth 账号，且调用方已判断不是 Claude Code 客户端。
+//   - account：调用方已判断需要模拟，且不是 Claude Code 客户端。
 //   - body：已经 marshal 成 Anthropic /v1/messages 格式的请求体。
 //   - systemRaw：body 中原始 system 字段（用于判断是否需要 rewrite）。
 //   - model：最终会发给上游的模型 ID（用于模型规范化 + metadata 版本选择）。
@@ -388,7 +400,7 @@ func (s *GatewayService) applyClaudeCodeOAuthMimicryToBody(
 	systemRaw any,
 	model string,
 ) []byte {
-	if account == nil || !account.IsOAuth() || len(body) == 0 {
+	if account == nil || (!account.IsOAuth() && !account.IsClaudeCodeCompatEnabled()) || len(body) == 0 {
 		return body
 	}
 
@@ -399,6 +411,9 @@ func (s *GatewayService) applyClaudeCodeOAuthMimicryToBody(
 	}
 
 	normalizeOpts := claudeOAuthNormalizeOptions{}
+	if account.Type == AccountTypeAPIKey {
+		normalizeOpts.resolvedModel = model // The OpenAI bridge has already resolved the upstream ID.
+	}
 
 	if s.identityService != nil && c != nil && c.Request != nil {
 		if fp, err := s.identityService.GetOrCreateFingerprint(ctx, account.ID, c.Request.Header); err == nil && fp != nil {

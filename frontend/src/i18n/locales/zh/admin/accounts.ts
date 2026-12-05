@@ -965,6 +965,9 @@ export default {
         apiKeyAuthSchemeDesc: '选择转发到 Anthropic-compatible 上游时使用的 API Key 认证头。Ollama Cloud 使用 Authorization: Bearer。',
         apiKeyAuthSchemeXApiKey: 'x-api-key',
         apiKeyAuthSchemeBearer: 'Authorization: Bearer',
+        claudeCodeCompat: 'Claude Code 兼容模式',
+        claudeCodeCompatDesc:
+          '默认关闭。开启后，普通客户端按 Claude Code 模拟转发，已识别的 Claude Code 请求保留自身格式。自动透传、预热拦截、本地 Web Search 模拟和与 CLI 身份冲突的请求头覆写暂停生效。关闭后恢复原配置。',
         webSearchEmulation: 'Web Search 模拟',
         webSearchEmulationDesc:
           '为该 API Key 账号启用 web search 模拟。客户端发送纯 web_search 请求时，由网关调用第三方搜索 API 并构造响应返回。默认跟随渠道配置。',

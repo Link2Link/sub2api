@@ -61,7 +61,7 @@ func shouldEmulateWebSearchFor(
 	ctx context.Context, settingService *SettingService, channelService *ChannelService,
 	account *Account, groupID *int64, body []byte,
 ) bool {
-	if getWebSearchManager() == nil || account == nil || settingService == nil {
+	if getWebSearchManager() == nil || account == nil || settingService == nil || account.IsClaudeCodeCompatEnabled() {
 		return false
 	}
 	// OpenAI OAuth/setup-token accounts retain native search regardless of

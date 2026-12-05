@@ -183,6 +183,28 @@ func (a *Account) HeaderOverrideValue(lowerName string) (string, bool) {
 // account_header_override_vars.go：非 api_key 账号、或变量取不到值时，该请求头
 // 整条不发送（既有同名头照样删除，客户端无法伪造上报头）。
 func (a *Account) ApplyHeaderOverrides(ctx context.Context, h http.Header) {
+	a.applyHeaderOverrides(ctx, h, nil)
+}
+
+// On Claude Code-compatible Messages requests, preserve both generated CLI headers
+// and those supplied by a recognized CLI. Custom relay headers still apply.
+func (a *Account) applyAnthropicMessagesHeaderOverrides(ctx context.Context, h http.Header) {
+	if a.IsClaudeCodeCompatEnabled() {
+		a.applyHeaderOverrides(ctx, h, isClaudeCodeProtocolHeader)
+		return
+	}
+	a.ApplyHeaderOverrides(ctx, h)
+}
+
+func isClaudeCodeProtocolHeader(name string) bool {
+	switch name {
+	case "user-agent", "accept", "x-app", "anthropic-beta", "anthropic-version", "anthropic-dangerous-direct-browser-access":
+		return true
+	}
+	return strings.HasPrefix(name, "x-stainless-") || strings.HasPrefix(name, "x-claude-code-")
+}
+
+func (a *Account) applyHeaderOverrides(ctx context.Context, h http.Header, skip func(string) bool) {
 	if h == nil {
 		return
 	}
@@ -194,6 +216,9 @@ func (a *Account) ApplyHeaderOverrides(ctx context.Context, h http.Header) {
 	// 全量 EqualFold 扫描兜底删除任意 casing 的既有键：透传链路可能保留客户端
 	// 原始 casing，非 canonical/wire casing 的键 deleteHeaderAllForms 覆盖不到。
 	for name, value := range overrides {
+		if skip != nil && skip(name) {
+			continue
+		}
 		for existing := range h {
 			if strings.EqualFold(existing, name) {
 				delete(h, existing)

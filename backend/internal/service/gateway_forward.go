@@ -241,7 +241,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		isClaudeCode = systemHasBillingAttributionBlock(body)
 	}
 
-	shouldMimicClaudeCode := account.IsOAuth() && !isClaudeCode
+	shouldMimicClaudeCode := shouldMimicClaudeCodeForAccount(account, isClaudeCode)
 
 	if shouldMimicClaudeCode {
 		// 与 Parrot 对齐：OAuth 账号无条件重写 system（即使客户端已发了 Claude Code
@@ -258,6 +258,9 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		}
 
 		normalizeOpts := claudeOAuthNormalizeOptions{}
+		if account.Type == AccountTypeAPIKey {
+			normalizeOpts.resolvedModel = resolveClaudeCodeCompatModel(account, originalModel)
+		}
 		if s.identityService != nil && c != nil {
 			fp, err := s.identityService.GetOrCreateFingerprint(ctx, account.ID, c.Request.Header)
 			if err == nil && fp != nil {
@@ -318,8 +321,8 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	// - OAuth/SetupToken 账号：使用 Anthropic 标准映射（短ID → 长ID）
 	mappedModel := reqModel
 	mappingSource := ""
-	if account.Type == AccountTypeAPIKey {
-		mappedModel = account.GetMappedModel(reqModel)
+	if account.Type == AccountTypeAPIKey && !shouldMimicClaudeCode {
+		mappedModel = validationModel
 		if mappedModel != reqModel {
 			mappingSource = "account"
 		}

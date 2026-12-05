@@ -82,11 +82,15 @@ func (s *GatewayService) ForwardCountTokens(ctx context.Context, c *gin.Context,
 	}
 
 	isClaudeCodeCT := IsClaudeCodeClient(ctx) || isClaudeCodeClient(c.GetHeader("User-Agent"), parsed.MetadataUserID)
-	shouldMimicClaudeCode := account.IsOAuth() && !isClaudeCodeCT
+	shouldMimicClaudeCode := shouldMimicClaudeCodeForAccount(account, isClaudeCodeCT)
 
 	if shouldMimicClaudeCode {
+		normalizeOpts := claudeOAuthNormalizeOptions{}
+		if account.Type == AccountTypeAPIKey {
+			normalizeOpts.resolvedModel = resolveClaudeCodeCompatModel(account, reqModel)
+		}
 		var normalizedBody []byte
-		normalizedBody, reqModel = normalizeClaudeOAuthRequestBody(body, reqModel, claudeOAuthNormalizeOptions{})
+		normalizedBody, reqModel = normalizeClaudeOAuthRequestBody(body, reqModel, normalizeOpts)
 		if err := replaceBody(normalizedBody); err != nil {
 			return err
 		}
@@ -118,8 +122,8 @@ func (s *GatewayService) ForwardCountTokens(ctx context.Context, c *gin.Context,
 	if reqModel != "" {
 		mappedModel := reqModel
 		mappingSource := ""
-		if account.Type == AccountTypeAPIKey {
-			mappedModel = account.GetMappedModel(reqModel)
+		if account.Type == AccountTypeAPIKey && !shouldMimicClaudeCode {
+			mappedModel = validationModel
 			if mappedModel != reqModel {
 				mappingSource = "account"
 			}
@@ -536,8 +540,10 @@ func (s *GatewayService) buildCountTokensRequest(ctx context.Context, c *gin.Con
 	)
 
 	// 账号覆写了 anthropic-beta 时，覆写值即最终上游值：净化以覆写值为准
-	if beta, ok := account.HeaderOverrideValue("anthropic-beta"); ok {
-		finalBetaHeader, finalBetaShouldSet = beta, true
+	if !account.IsClaudeCodeCompatEnabled() {
+		if beta, ok := account.HeaderOverrideValue("anthropic-beta"); ok {
+			finalBetaHeader, finalBetaShouldSet = beta, true
+		}
 	}
 	finalBetaHeader = filterSonnet55ToolsetBeta(finalBetaHeader, body, modelID)
 
@@ -562,7 +568,8 @@ func (s *GatewayService) buildCountTokensRequest(ctx context.Context, c *gin.Con
 		setAnthropicAPIKeyAuthHeader(req.Header, account, token, baseURL)
 	}
 
-	// 白名单透传 headers（恢复真实 wire casing）
+	// 白名单透传 headers（恢复真实 wire casing）。
+	// messages 模拟会跳过客户端头；count_tokens 模拟保持原行为，仍然透传后再强制覆盖 CLI 指纹。
 	for key, values := range clientHeaders {
 		lowerKey := strings.ToLower(key)
 		if allowedHeaders[lowerKey] {
@@ -585,12 +592,12 @@ func (s *GatewayService) buildCountTokensRequest(ctx context.Context, c *gin.Con
 	if getHeaderRaw(req.Header, "anthropic-version") == "" {
 		setHeaderRaw(req.Header, "anthropic-version", "2023-06-01")
 	}
-	if tokenType == "oauth" {
+	if tokenType == "oauth" || mimicClaudeCode {
 		applyClaudeOAuthHeaderDefaults(req)
 	}
 
-	// OAuth + mimic Claude Code：强制注入 CLI 指纹 header
-	if tokenType == "oauth" && mimicClaudeCode {
+	// Claude Code 模拟：强制注入 CLI 指纹 header
+	if mimicClaudeCode {
 		applyClaudeCodeMimicHeaders(req, false, ctMimicUserAgent)
 	}
 
@@ -609,11 +616,11 @@ func (s *GatewayService) buildCountTokensRequest(ctx context.Context, c *gin.Con
 		}
 	}
 
-	// 账号级请求头覆写（仅 anthropic/openai api_key 账号启用时生效；OAuth 路径 no-op）
-	account.ApplyHeaderOverrides(req.Context(), req.Header)
+	// Use the same header precedence as /v1/messages.
+	account.applyAnthropicMessagesHeaderOverrides(req.Context(), req.Header)
 	filterSonnet55ToolsetBetaHeader(req.Header, body, modelID)
 
-	if c != nil && tokenType == "oauth" {
+	if c != nil && (tokenType == "oauth" || mimicClaudeCode) {
 		c.Set(claudeMimicDebugInfoKey, newClaudeMimicDebugLine(req, body, account, tokenType, mimicClaudeCode))
 	}
 	if s.debugClaudeMimicEnabled() {

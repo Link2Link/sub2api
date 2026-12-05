@@ -54,6 +54,11 @@ func applyChatCompletionsAnthropicAutoCache(
 		}
 	}
 
+	// Compatibility mode adds CLI cache breakpoints later. Leave room for them,
+	// while honoring an explicit client cache_control above.
+	if account.IsClaudeCodeCompatEnabled() {
+		return
+	}
 	anthropicReq.CacheControl = &apicompat.AnthropicCacheControl{
 		Type: "ephemeral",
 	}

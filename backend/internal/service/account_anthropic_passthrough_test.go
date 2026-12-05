@@ -61,6 +61,55 @@ func TestAccount_IsAnthropicAPIKeyPassthroughEnabled(t *testing.T) {
 	})
 }
 
+func TestAccount_IsClaudeCodeCompatEnabled(t *testing.T) {
+	t.Run("Anthropic API Key 开启", func(t *testing.T) {
+		account := &Account{
+			Platform: PlatformAnthropic,
+			Type:     AccountTypeAPIKey,
+			Extra:    map[string]any{claudeCodeCompatExtraKey: true},
+		}
+		require.True(t, account.IsClaudeCodeCompatEnabled())
+		require.True(t, shouldMimicClaudeCodeForAccount(account, false))
+		require.False(t, shouldMimicClaudeCodeForAccount(account, true))
+	})
+
+	t.Run("默认关闭", func(t *testing.T) {
+		account := &Account{Platform: PlatformAnthropic, Type: AccountTypeAPIKey}
+		require.False(t, account.IsClaudeCodeCompatEnabled())
+		require.False(t, shouldMimicClaudeCodeForAccount(account, false))
+	})
+
+	t.Run("字段类型非法默认关闭", func(t *testing.T) {
+		account := &Account{
+			Platform: PlatformAnthropic,
+			Type:     AccountTypeAPIKey,
+			Extra:    map[string]any{claudeCodeCompatExtraKey: "true"},
+		}
+		require.False(t, account.IsClaudeCodeCompatEnabled())
+	})
+
+	t.Run("OAuth 不读该开关但仍走原模拟", func(t *testing.T) {
+		oauth := &Account{
+			Platform: PlatformAnthropic,
+			Type:     AccountTypeOAuth,
+			Extra:    map[string]any{claudeCodeCompatExtraKey: false},
+		}
+		require.False(t, oauth.IsClaudeCodeCompatEnabled())
+		require.True(t, shouldMimicClaudeCodeForAccount(oauth, false))
+		require.False(t, shouldMimicClaudeCodeForAccount(oauth, true))
+	})
+
+	t.Run("非 Anthropic API Key 不开启", func(t *testing.T) {
+		openai := &Account{
+			Platform: PlatformOpenAI,
+			Type:     AccountTypeAPIKey,
+			Extra:    map[string]any{claudeCodeCompatExtraKey: true},
+		}
+		require.False(t, openai.IsClaudeCodeCompatEnabled())
+		require.False(t, shouldMimicClaudeCodeForAccount(openai, false))
+	})
+}
+
 func TestAccount_GetAnthropicAPIKeyAuthScheme(t *testing.T) {
 	tests := []struct {
 		name    string

@@ -286,6 +286,10 @@ func TestShouldEmulateWebSearch_AccountEnabled(t *testing.T) {
 	svc := &GatewayService{settingService: settingSvc}
 	account := newAnthropicAPIKeyAccount(WebSearchModeEnabled)
 	require.True(t, svc.shouldEmulateWebSearch(context.Background(), account, nil, webSearchToolBody))
+	account.Extra[claudeCodeCompatExtraKey] = true
+	require.False(t, svc.shouldEmulateWebSearch(context.Background(), account, nil, webSearchToolBody))
+	account.Extra[claudeCodeCompatExtraKey] = false
+	require.True(t, svc.shouldEmulateWebSearch(context.Background(), account, nil, webSearchToolBody))
 }
 
 func TestShouldEmulateWebSearch_DefaultMode_ChannelEnabled(t *testing.T) {

@@ -1385,7 +1385,7 @@ func (a *Account) ShouldHandleErrorCode(statusCode int) bool {
 }
 
 func (a *Account) IsInterceptWarmupEnabled() bool {
-	if a.Credentials == nil {
+	if a.Credentials == nil || a.IsClaudeCodeCompatEnabled() {
 		return false
 	}
 	if v, ok := a.Credentials["intercept_warmup_requests"]; ok {
@@ -2375,13 +2375,41 @@ func (a *Account) IsOpenAIOAuthPassthroughEnabled() bool {
 
 // IsAnthropicAPIKeyPassthroughEnabled 返回 Anthropic API Key 账号是否启用"自动透传（仅替换认证）"。
 // 字段：accounts.extra.anthropic_passthrough。
-// 字段缺失或类型不正确时，按 false（关闭）处理。
+// 返回有效状态：Claude Code 兼容模式优先，保留透传配置供关闭兼容模式后恢复。
 func (a *Account) IsAnthropicAPIKeyPassthroughEnabled() bool {
-	if a == nil || a.Platform != PlatformAnthropic || a.Type != AccountTypeAPIKey || a.Extra == nil {
+	if a == nil || a.Platform != PlatformAnthropic || a.Type != AccountTypeAPIKey || a.Extra == nil || a.IsClaudeCodeCompatEnabled() {
 		return false
 	}
 	enabled, ok := a.Extra["anthropic_passthrough"].(bool)
 	return ok && enabled
+}
+
+// claudeCodeCompatExtraKey 是 Anthropic API Key（Claude Console）账号的
+// 「Claude Code 兼容模式」开关。字段缺失或类型不正确时按关闭处理。
+const claudeCodeCompatExtraKey = "claude_code_compat"
+
+// IsClaudeCodeCompatEnabled 返回 Anthropic API Key 账号是否显式开启 Claude Code 兼容模式。
+// 开启后，非 Claude Code 客户端的请求走与 OAuth 相同的 Claude Code 模拟（system 重写、
+// metadata、CLI 指纹头和完整 anthropic-beta）。默认关闭，避免改变现有 API Key 透传行为。
+func (a *Account) IsClaudeCodeCompatEnabled() bool {
+	if a == nil || a.Platform != PlatformAnthropic || a.Type != AccountTypeAPIKey || a.Extra == nil {
+		return false
+	}
+	enabled, ok := a.Extra[claudeCodeCompatExtraKey].(bool)
+	return ok && enabled
+}
+
+// shouldMimicClaudeCodeForAccount 决定该账号是否需要对非 Claude Code 客户端做完整模拟。
+// OAuth / Setup Token 维持原行为：只要不是真 Claude Code 就模拟。
+// Claude Console / API Key 只有账号级开关打开时才模拟；已识别的 CLI 保留自身请求形态。
+func shouldMimicClaudeCodeForAccount(account *Account, isClaudeCode bool) bool {
+	if account == nil || isClaudeCode {
+		return false
+	}
+	if account.IsOAuth() {
+		return true
+	}
+	return account.IsClaudeCodeCompatEnabled()
 }
 
 // WebSearch 模拟三态常量

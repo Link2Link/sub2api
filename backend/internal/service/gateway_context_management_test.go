@@ -221,6 +221,24 @@ func TestComputeFinalAnthropicBeta_OAuthTransparent_Haiku_RealCCPreservesContext
 		"真 CC + haiku + 客户端带 context-management beta → 透传必须保留")
 }
 
+func TestComputeFinalAnthropicBeta_APIKeyMimic_UsesFullClaudeCodeBetas(t *testing.T) {
+	s := newTestGatewayServiceForBeta(false)
+	hdr := http.Header{}
+	hdr.Set("anthropic-beta", "custom-experimental-beta,"+claude.BetaStructuredOutputs)
+	final, ok := s.computeFinalAnthropicBeta("apikey", true, "claude-sonnet-4-6", hdr, []byte(`{}`), nil)
+	require.True(t, ok)
+	require.Equal(t, strings.Join(append(claude.FullClaudeCodeMimicryBetas(), claude.BetaStructuredOutputs), ","), final)
+	require.False(t, strings.Contains(final, "custom-experimental-beta"))
+}
+
+func TestComputeFinalCountTokensAnthropicBeta_APIKeyMimic_IncludesTokenCounting(t *testing.T) {
+	s := newTestGatewayServiceForBeta(false)
+	final, ok := s.computeFinalCountTokensAnthropicBeta("apikey", true, "claude-sonnet-4-6", http.Header{}, []byte(`{}`), nil)
+	require.True(t, ok)
+	require.True(t, anthropicBetaTokensContains(final, claude.BetaClaudeCode))
+	require.True(t, anthropicBetaTokensContains(final, claude.BetaTokenCounting))
+}
+
 func TestComputeFinalAnthropicBeta_APIKey_PassesClientBetaThroughDropSet(t *testing.T) {
 	s := newTestGatewayServiceForBeta(false)
 	hdr := http.Header{}

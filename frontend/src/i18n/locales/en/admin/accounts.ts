@@ -843,6 +843,9 @@ export default {
         apiKeyAuthSchemeDesc: 'Choose the API key auth header used when forwarding to an Anthropic-compatible upstream. Ollama Cloud uses Authorization: Bearer.',
         apiKeyAuthSchemeXApiKey: 'x-api-key',
         apiKeyAuthSchemeBearer: 'Authorization: Bearer',
+        claudeCodeCompat: 'Claude Code compatibility',
+        claudeCodeCompatDesc:
+          'Off by default. Sends ordinary requests in Claude Code format and preserves the format of recognized Claude Code clients. Takes precedence over auto passthrough, warmup interception, local web search emulation, and conflicting CLI header overrides. Turn it off to resume your saved settings.',
         webSearchEmulation: 'Web Search Emulation',
         webSearchEmulationDesc:
           'Enable web search emulation for this API Key account. When a pure web_search request is detected, the gateway calls a third-party search API and constructs the response locally. Default follows channel config.',
