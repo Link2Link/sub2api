@@ -166,30 +166,29 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 				Detail:             upstreamDetail,
 			})
 
-			// Conservative two-stage fallback:
-			// 1) Disable top-level thinking + thinking->text
-			// 2) Only if still signature-related 400: also downgrade tool_use/tool_result to text.
-
+			// Keep tool calls structured on the first retry. Only downgrade the
+			// tool history if the upstream still rejects the repaired signatures.
+			geminiTarget := strings.HasPrefix(strings.ToLower(mappedModel), "gemini-")
 			retryStages := []struct {
-				name  string
-				strip func(*antigravity.ClaudeRequest) (bool, error)
+				name           string
+				downgradeTools bool
 			}{
-				{name: "thinking-only", strip: stripThinkingFromClaudeRequest},
-				{name: "thinking+tools", strip: stripSignatureSensitiveBlocksFromClaudeRequest},
+				{name: "thinking-only"},
+				{name: "thinking+tools", downgradeTools: true},
 			}
 
 			for _, stage := range retryStages {
 				retryClaudeReq := claudeReq
 				retryClaudeReq.Messages = append([]antigravity.ClaudeMessage(nil), claudeReq.Messages...)
 
-				stripped, stripErr := stage.strip(&retryClaudeReq)
+				stripped, stripErr := repairMessagesForSignatureRetry(&retryClaudeReq, geminiTarget, stage.downgradeTools)
 				if stripErr != nil || !stripped {
 					continue
 				}
 
 				logger.LegacyPrintf("service.antigravity_gateway", "Antigravity account %d: detected signature-related 400, retrying once (%s)", account.ID, stage.name)
 
-				retryGeminiBody, txErr := antigravity.TransformClaudeToGeminiWithOptions(&retryClaudeReq, projectID, mappedModel, s.getClaudeTransformOptions(ctx))
+				retryGeminiBody, txErr := antigravity.TransformClaudeToGeminiWithOptions(&retryClaudeReq, projectID, mappedModel, transformOpts)
 				if txErr != nil {
 					continue
 				}
@@ -573,17 +572,16 @@ func extractAntigravityErrorMessage(body []byte) string {
 	return ""
 }
 
-// stripThinkingFromClaudeRequest converts thinking blocks to text blocks in a Claude Messages request.
-// This preserves the thinking content while avoiding signature validation errors.
-// Note: redacted_thinking blocks are removed because they cannot be converted to text.
-// It also disables top-level `thinking` to avoid upstream structural constraints for thinking mode.
-func stripThinkingFromClaudeRequest(req *antigravity.ClaudeRequest) (bool, error) {
+// repairMessagesForSignatureRetry discards rejected Gemini thinking history while
+// preserving the requested thinking config for the new turn. Claude targets
+// retain their existing fallback for missing or invalid signed history.
+func repairMessagesForSignatureRetry(req *antigravity.ClaudeRequest, geminiTarget, downgradeTools bool) (bool, error) {
 	if req == nil {
 		return false, nil
 	}
 
 	changed := false
-	if req.Thinking != nil {
+	if !geminiTarget && req.Thinking != nil {
 		req.Thinking = nil
 		changed = true
 	}
@@ -594,15 +592,14 @@ func stripThinkingFromClaudeRequest(req *antigravity.ClaudeRequest) (bool, error
 			continue
 		}
 
-		// If content is a string, nothing to strip.
-		var str string
-		if json.Unmarshal(raw, &str) == nil {
+		// String content has no structured history to repair.
+		if !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("[")) {
 			continue
 		}
-
-		// Otherwise treat as an array of blocks and convert thinking blocks to text.
 		var blocks []map[string]any
-		if err := json.Unmarshal(raw, &blocks); err != nil {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber() // Tool inputs and results may contain large integer IDs.
+		if err := decoder.Decode(&blocks); err != nil {
 			continue
 		}
 
@@ -610,106 +607,25 @@ func stripThinkingFromClaudeRequest(req *antigravity.ClaudeRequest) (bool, error
 		modifiedAny := false
 		for _, block := range blocks {
 			t, _ := block["type"].(string)
-			switch t {
-			case "thinking":
-				thinkingText, _ := block["thinking"].(string)
-				if thinkingText != "" {
-					filtered = append(filtered, map[string]any{
-						"type": "text",
-						"text": thinkingText,
-					})
+			thinkingText, hasThinking := block["thinking"].(string)
+			if t == "thinking" || t == "redacted_thinking" || (t == "" && hasThinking) {
+				if !geminiTarget && t != "redacted_thinking" && thinkingText != "" {
+					filtered = append(filtered, map[string]any{"type": "text", "text": thinkingText})
 				}
 				modifiedAny = true
-			case "redacted_thinking":
-				modifiedAny = true
-			case "":
-				if thinkingText, hasThinking := block["thinking"].(string); hasThinking {
-					if thinkingText != "" {
-						filtered = append(filtered, map[string]any{
-							"type": "text",
-							"text": thinkingText,
-						})
-					}
-					modifiedAny = true
-				} else {
-					filtered = append(filtered, block)
-				}
-			default:
-				filtered = append(filtered, block)
+				continue
 			}
-		}
-
-		if !modifiedAny {
-			continue
-		}
-
-		if len(filtered) == 0 {
-			filtered = append(filtered, map[string]any{
-				"type": "text",
-				"text": "(content removed)",
-			})
-		}
-
-		newRaw, err := json.Marshal(filtered)
-		if err != nil {
-			return changed, err
-		}
-		req.Messages[i].Content = newRaw
-		changed = true
-	}
-
-	return changed, nil
-}
-
-// stripSignatureSensitiveBlocksFromClaudeRequest is a stronger retry degradation that additionally converts
-// tool blocks to plain text. Use this only after a thinking-only retry still fails with signature errors.
-func stripSignatureSensitiveBlocksFromClaudeRequest(req *antigravity.ClaudeRequest) (bool, error) {
-	if req == nil {
-		return false, nil
-	}
-
-	changed := false
-	if req.Thinking != nil {
-		req.Thinking = nil
-		changed = true
-	}
-
-	for i := range req.Messages {
-		raw := req.Messages[i].Content
-		if len(raw) == 0 {
-			continue
-		}
-
-		// If content is a string, nothing to strip.
-		var str string
-		if json.Unmarshal(raw, &str) == nil {
-			continue
-		}
-
-		// Otherwise treat as an array of blocks and convert signature-sensitive blocks to text.
-		var blocks []map[string]any
-		if err := json.Unmarshal(raw, &blocks); err != nil {
-			continue
-		}
-
-		filtered := make([]map[string]any, 0, len(blocks))
-		modifiedAny := false
-		for _, block := range blocks {
-			t, _ := block["type"].(string)
-			switch t {
-			case "thinking":
-				// Convert thinking to text, skip if empty
-				thinkingText, _ := block["thinking"].(string)
-				if thinkingText != "" {
-					filtered = append(filtered, map[string]any{
-						"type": "text",
-						"text": thinkingText,
-					})
+			if !downgradeTools {
+				// For Gemini, buildParts supplies the first function call's fallback
+				// signature after we remove the rejected one. Leave tool inputs intact.
+				if geminiTarget && t == "tool_use" && block["signature"] != nil && block["signature"] != antigravity.DummyThoughtSignature {
+					delete(block, "signature")
+					modifiedAny = true
 				}
-				modifiedAny = true
-			case "redacted_thinking":
-				// Remove redacted_thinking (cannot convert encrypted content)
-				modifiedAny = true
+				filtered = append(filtered, block)
+				continue
+			}
+			switch t {
 			case "tool_use":
 				// Convert tool_use to text to avoid upstream signature/thought_signature validation errors.
 				// This is a retry-only degradation path, so we prioritise request validity over tool semantics.
@@ -753,19 +669,6 @@ func stripSignatureSensitiveBlocksFromClaudeRequest(req *antigravity.ClaudeReque
 					"text": text,
 				})
 				modifiedAny = true
-			case "":
-				// Handle untyped block with "thinking" field
-				if thinkingText, hasThinking := block["thinking"].(string); hasThinking {
-					if thinkingText != "" {
-						filtered = append(filtered, map[string]any{
-							"type": "text",
-							"text": thinkingText,
-						})
-					}
-					modifiedAny = true
-				} else {
-					filtered = append(filtered, block)
-				}
 			default:
 				filtered = append(filtered, block)
 			}
@@ -775,8 +678,9 @@ func stripSignatureSensitiveBlocksFromClaudeRequest(req *antigravity.ClaudeReque
 			continue
 		}
 
-		if len(filtered) == 0 {
-			// Keep request valid: upstream rejects empty content arrays.
+		if len(filtered) == 0 && !geminiTarget {
+			// Keep the Claude fallback placeholder. For Gemini, buildContents
+			// omits turns with no remaining parts.
 			filtered = append(filtered, map[string]any{
 				"type": "text",
 				"text": "(content removed)",

@@ -76,7 +76,7 @@ func TestStripSignatureSensitiveBlocksFromClaudeRequest(t *testing.T) {
 		},
 	}
 
-	changed, err := stripSignatureSensitiveBlocksFromClaudeRequest(req)
+	changed, err := repairMessagesForSignatureRetry(req, false, true)
 	require.NoError(t, err)
 	require.True(t, changed)
 	require.Nil(t, req.Thinking)
@@ -112,7 +112,7 @@ func TestStripThinkingFromClaudeRequest_DoesNotDowngradeTools(t *testing.T) {
 		},
 	}
 
-	changed, err := stripThinkingFromClaudeRequest(req)
+	changed, err := repairMessagesForSignatureRetry(req, false, false)
 	require.NoError(t, err)
 	require.True(t, changed)
 	require.Nil(t, req.Thinking)

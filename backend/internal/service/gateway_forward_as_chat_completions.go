@@ -43,12 +43,6 @@ func (s *GatewayService) ForwardAsChatCompletions(
 	originalModel := ccReq.Model
 	clientStream := ccReq.Stream
 
-	// 2. Convert CC → Responses → Anthropic (chained conversion)
-	responsesReq, err := chatCompletionsToResponses(s.cfg, &ccReq)
-	if err != nil {
-		return nil, fmt.Errorf("convert chat completions to responses: %w", err)
-	}
-
 	// Resolve the final upstream model before model-specific conversion.
 	mappedModel := originalModel
 	if account.Type == AccountTypeAPIKey || account.Type == AccountTypeServiceAccount {
@@ -64,6 +58,16 @@ func (s *GatewayService) ForwardAsChatCompletions(
 		if normalized != originalModel {
 			mappedModel = normalized
 		}
+	}
+	// Antigravity relay accounts reach Gemini through the Messages bridge.
+	// Use the same history policy as the native OAuth path for Gemini targets.
+	convertChat := chatCompletionsToResponses
+	if account.Platform == PlatformAntigravity && strings.HasPrefix(strings.ToLower(mappedModel), "gemini-") {
+		convertChat = geminiChatCompletionsToResponses
+	}
+	responsesReq, err := convertChat(s.cfg, &ccReq)
+	if err != nil {
+		return nil, fmt.Errorf("convert chat completions to responses: %w", err)
 	}
 	if err := validateClaude55Request(body, mappedModel); err != nil {
 		writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
