@@ -64,6 +64,28 @@ func TestAccountUsageService_ClaudeWindowCosts(t *testing.T) {
 	}
 }
 
+func TestAccountUsageService_SelfHoldWindowCosts(t *testing.T) {
+	now := time.Now().UTC()
+	fiveReset, weeklyReset := now.Add(time.Hour), now.Add(48*time.Hour)
+	usage := &UsageInfo{
+		FiveHour:      &UsageProgress{ResetsAt: &fiveReset},
+		SevenDay:      &UsageProgress{ResetsAt: &weeklyReset},
+		SevenDayFable: &UsageProgress{ResetsAt: &weeklyReset},
+	}
+	repo := &windowCostRepo{}
+	svc := &AccountUsageService{usageLogRepo: repo, cache: NewUsageCache()}
+	svc.addWindowStats(t.Context(), selfHoldTestAccount(), usage)
+	require.Equal(t, []time.Time{fiveReset.Add(-5 * time.Hour), weeklyReset.Add(-7 * 24 * time.Hour)}, repo.starts)
+	for _, window := range []*UsageProgress{usage.FiveHour, usage.SevenDay} {
+		require.NotNil(t, window.WindowStats)
+		require.EqualValues(t, 1, window.WindowStats.Requests)
+		require.EqualValues(t, 100, window.WindowStats.Tokens)
+		require.Positive(t, window.WindowStats.Cost)
+		require.Equal(t, 99.0, window.WindowStats.UserCost)
+	}
+	require.Nil(t, usage.SevenDayFable.WindowStats)
+}
+
 func TestAccountUsageService_ClaudeWindowCostsMissingOrExpired(t *testing.T) {
 	now := time.Now()
 	expired, futureStart := now.Add(-time.Hour), now.Add(8*24*time.Hour)

@@ -394,7 +394,12 @@ func (s *AccountUsageService) getUsageForAccount(ctx context.Context, account *A
 	}
 
 	if account.isSelfHold() {
-		return fetchSelfHoldUsage(ctx, account, selfHoldHTTPClient)
+		usage, err := fetchSelfHoldUsage(ctx, account, selfHoldHTTPClient)
+		if err != nil {
+			return nil, err
+		}
+		s.addWindowStats(ctx, account, usage)
+		return usage, nil
 	}
 
 	if account.Platform == PlatformOpenAI && account.Type == AccountTypeOAuth {
@@ -1503,7 +1508,7 @@ func (s *AccountUsageService) addWindowStats(ctx context.Context, account *Accou
 		}
 
 		startTime := account.GetCurrentWindowStartTime()
-		if supportsAnthropicPassiveUsage(account) {
+		if supportsAnthropicPassiveUsage(account) || account.isSelfHold() {
 			// Only pair local costs with a known, current upstream quota window.
 			// A rolling lookback or expired sample would produce a misleading estimate.
 			if window.progress.ResetsAt == nil || !now.Before(*window.progress.ResetsAt) {
