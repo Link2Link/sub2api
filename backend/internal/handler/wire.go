@@ -52,12 +52,14 @@ func ProvideAdminHandlers(
 	opencodeGoUsage *service.OpenCodeGoUsageService,
 	claudeResetCredits *service.ClaudeResetCreditService,
 	usageRefundService *service.UsageRefundService,
+	modelFrontierService *service.ModelFrontierService,
 ) *AdminHandlers {
 	accountHandler.SetUpstreamBillingProbeService(upstreamBillingProbe)
 	accountHandler.SetOllamaCloudUsageService(ollamaCloudUsage)
 	accountHandler.SetOpenCodeGoUsageService(opencodeGoUsage)
 	accountHandler.SetClaudeResetCreditService(claudeResetCredits)
 	userHandler.SetUsageRefundService(usageRefundService)
+	usageHandler.SetModelFrontierService(modelFrontierService)
 	return &AdminHandlers{
 		Dashboard:              dashboardHandler,
 		User:                   userHandler,
@@ -208,7 +210,9 @@ func ProvideHandlers(
 	_ *service.IdempotencyCoordinator,
 	_ *service.IdempotencyCleanupService,
 	_ *service.OpenAIQuotaAutoResetService,
+	modelFrontierService *service.ModelFrontierService,
 ) *Handlers {
+	usageHandler.SetModelFrontierService(modelFrontierService)
 	return &Handlers{
 		Auth:             authHandler,
 		User:             userHandler,

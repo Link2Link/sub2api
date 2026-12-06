@@ -166,6 +166,7 @@ function mountUsageView() {
         GroupDistributionChart: chartStub,
         EndpointDistributionChart: chartStub,
         TokenUsageTrend: chartStub,
+        ModelFrontierPanel: true,
       },
     },
   })

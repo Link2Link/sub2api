@@ -370,6 +370,82 @@ export async function getMyErrorDetail(id: number): Promise<UserErrorRequestDeta
   return data
 }
 
+// ==================== Model frontier (cost / speed vs intelligence) ====================
+
+export type ModelFrontierWindow = '1d' | '7d' | '30d'
+export type ModelFrontierMatchType = 'exact' | 'approx' | 'alias' | 'manual'
+
+export interface ModelFrontierPoint {
+  key: string
+  /** 主请求模型名（合并多个别名时取请求量最高者） */
+  model: string
+  /** 合并到同一点的全部请求模型名（仅在多于一个时返回） */
+  models?: string[]
+  reasoning_effort: string
+  /** 以下三项仅管理端返回 */
+  requests?: number
+  billed_tokens?: number
+  actual_cost?: number
+  /** 全站用户实际付费 / 计费 token（含缓存）× 1e6；样本不足时为 null */
+  cost_per_million_tokens: number | null
+  tps_sample_count: number
+  /** 最近 N 次有效请求的端到端输出 TPS 均值；样本不足时为 null */
+  avg_output_tps: number | null
+  intelligence_index: number
+  score_source: 'artificial_analysis' | 'manual'
+  aa_name?: string
+  aa_slug?: string
+  creator?: string
+  creator_color?: string
+  match_type: ModelFrontierMatchType
+}
+
+export interface ModelFrontierSourceStatus {
+  provider: string
+  configured: boolean
+  fetched_at?: string
+  model_count: number
+  intelligence_index_version?: string
+  attribution_url: string
+  last_attempt_at?: string
+  last_error?: string
+}
+
+export interface ModelFrontierUnmatched {
+  model: string
+  reasoning_effort: string
+  requests: number
+  reason?: string
+}
+
+export interface ModelFrontierResponse {
+  window: ModelFrontierWindow
+  start_time: string
+  end_time: string
+  generated_at: string
+  recent_sample_limit: number
+  min_requests: number
+  min_tps_samples: number
+  source: ModelFrontierSourceStatus
+  points: ModelFrontierPoint[]
+  unmatched?: ModelFrontierUnmatched[]
+  alias_errors?: string[]
+}
+
+/**
+ * 全站模型评测（与当前用户无关）：成本/速度 vs Artificial Analysis 智能指数。
+ */
+export async function getModelFrontier(
+  window: ModelFrontierWindow = '7d',
+  options?: { signal?: AbortSignal }
+): Promise<ModelFrontierResponse> {
+  const { data } = await apiClient.get<ModelFrontierResponse>('/usage/model-frontier', {
+    params: { window },
+    signal: options?.signal
+  })
+  return data
+}
+
 export const usageAPI = {
   list,
   query,
@@ -386,7 +462,9 @@ export const usageAPI = {
   getDashboardApiKeysUsage,
   // Error requests
   listMyErrorRequests,
-  getMyErrorDetail
+  getMyErrorDetail,
+  // Model frontier
+  getModelFrontier
 }
 
 export default usageAPI

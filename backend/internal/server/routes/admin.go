@@ -732,6 +732,11 @@ func registerUsageRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 		usage.GET("/cleanup-tasks", h.Admin.Usage.ListCleanupTasks)
 		usage.POST("/cleanup-tasks", h.Admin.Usage.CreateCleanupTask)
 		usage.POST("/cleanup-tasks/:id/cancel", h.Admin.Usage.CancelCleanupTask)
+		// 全站模型评测与 Artificial Analysis 数据源配置
+		usage.GET("/model-frontier", h.Admin.Usage.ModelFrontier)
+		usage.GET("/model-frontier/config", h.Admin.Usage.GetModelFrontierConfig)
+		usage.PUT("/model-frontier/config", h.Admin.Usage.UpdateModelFrontierConfig)
+		usage.POST("/model-frontier/refresh", h.Admin.Usage.RefreshModelFrontierSource)
 	}
 }
 

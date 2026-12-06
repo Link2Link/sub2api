@@ -6,6 +6,7 @@
 import { apiClient } from '../client'
 import type { AdminUsageLog, UsageQueryParams, PaginatedResponse, UsageRequestType } from '@/types'
 import type { EndpointStat } from '@/types'
+import type { ModelFrontierResponse, ModelFrontierSourceStatus, ModelFrontierWindow } from '../usage'
 
 // ==================== Types ====================
 
@@ -210,6 +211,49 @@ export async function cancelCleanupTask(taskId: number): Promise<{ id: number; s
   return data
 }
 
+// ==================== Model frontier ====================
+
+export interface ModelFrontierConfigView {
+  api_key_configured: boolean
+  aliases: string
+  alias_errors?: string[]
+  source: ModelFrontierSourceStatus
+}
+
+export interface ModelFrontierConfigUpdate {
+  /** 留空表示保留原 Key */
+  api_key?: string
+  clear_api_key?: boolean
+  aliases?: string
+}
+
+/** 全站模型评测（管理端视图：含请求量/费用与未匹配模型诊断） */
+export async function getModelFrontier(
+  window: ModelFrontierWindow = '7d',
+  options?: { signal?: AbortSignal }
+): Promise<ModelFrontierResponse> {
+  const { data } = await apiClient.get<ModelFrontierResponse>('/admin/usage/model-frontier', {
+    params: { window },
+    signal: options?.signal
+  })
+  return data
+}
+
+export async function getModelFrontierConfig(): Promise<ModelFrontierConfigView> {
+  const { data } = await apiClient.get<ModelFrontierConfigView>('/admin/usage/model-frontier/config')
+  return data
+}
+
+export async function updateModelFrontierConfig(payload: ModelFrontierConfigUpdate): Promise<ModelFrontierConfigView> {
+  const { data } = await apiClient.put<ModelFrontierConfigView>('/admin/usage/model-frontier/config', payload)
+  return data
+}
+
+export async function refreshModelFrontierSource(): Promise<ModelFrontierConfigView> {
+  const { data } = await apiClient.post<ModelFrontierConfigView>('/admin/usage/model-frontier/refresh')
+  return data
+}
+
 export const adminUsageAPI = {
   list,
   getStats,
@@ -217,7 +261,11 @@ export const adminUsageAPI = {
   searchApiKeys,
   listCleanupTasks,
   createCleanupTask,
-  cancelCleanupTask
+  cancelCleanupTask,
+  getModelFrontier,
+  getModelFrontierConfig,
+  updateModelFrontierConfig,
+  refreshModelFrontierSource
 }
 
 export default adminUsageAPI

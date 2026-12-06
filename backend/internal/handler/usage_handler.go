@@ -54,6 +54,7 @@ type UsageHandler struct {
 	opsService     *service.OpsService
 	settingService *service.SettingService
 	channelService *service.ChannelService
+	modelFrontier  *service.ModelFrontierService
 }
 
 // NewUsageHandler creates a new UsageHandler

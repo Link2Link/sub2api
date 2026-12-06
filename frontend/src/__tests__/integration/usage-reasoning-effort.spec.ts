@@ -209,6 +209,7 @@ const sharedPageStubs = {
   GroupDistributionChart: chartStub,
   EndpointDistributionChart: chartStub,
   TokenUsageTrend: chartStub,
+  ModelFrontierPanel: true,
   IpGeoCell: true,
   EmptyState: true,
 }
