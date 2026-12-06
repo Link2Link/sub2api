@@ -13,17 +13,17 @@
       </span>
     </div>
 
-    <div v-if="loading" class="flex h-80 items-center justify-center">
+    <div v-if="loading" class="flex h-96 items-center justify-center">
       <LoadingSpinner />
     </div>
     <div
       v-else-if="!plotted.length"
-      class="flex h-80 items-center justify-center px-6 text-center text-sm text-gray-500 dark:text-gray-400"
+      class="flex h-96 items-center justify-center px-6 text-center text-sm text-gray-500 dark:text-gray-400"
     >
       {{ emptyText }}
     </div>
     <template v-else>
-      <div class="relative h-80">
+      <div class="relative h-96">
         <Scatter :data="chartData" :options="chartOptions" :plugins="[labelPlugin]" />
       </div>
       <div class="mt-3 space-y-2">

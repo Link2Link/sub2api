@@ -56,7 +56,7 @@
       </div>
     </div>
 
-    <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
+    <div class="grid grid-cols-1 gap-6">
       <ModelFrontierChart
         axis="cost"
         :title="t('usage.modelFrontier.costTitle')"

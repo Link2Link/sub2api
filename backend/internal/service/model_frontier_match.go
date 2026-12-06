@@ -87,11 +87,12 @@ func classifyAAQualifiers(qualifiers []string) (aaVariantKind, int, int) {
 	kind := aaVariantPlain
 	level := -1
 	extra := 0
+	nonReasoning := false
 	for _, q := range qualifiers {
 		n := normalizeFrontierEffort(q)
 		if lvl, ok := frontierEffortLevels[n]; ok {
 			if n == "none" {
-				kind, level = aaVariantNonReasoning, 0
+				nonReasoning = true
 			} else {
 				kind, level = aaVariantEffort, lvl
 			}
@@ -105,6 +106,11 @@ func classifyAAQualifiers(qualifiers []string) (aaVariantKind, int, int) {
 			continue
 		}
 		extra++
+	}
+	// "(Non-reasoning, High)" 这类变体里的档位是关闭推理时的输出强度，整体仍按不推理处理，
+	// 不能与同名的 "(High)" 推理变体抢同一个档位。
+	if nonReasoning {
+		kind, level = aaVariantNonReasoning, 0
 	}
 	return kind, level, extra
 }

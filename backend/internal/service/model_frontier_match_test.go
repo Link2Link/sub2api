@@ -211,3 +211,60 @@ func TestParseFrontierAliasRulesErrors(t *testing.T) {
 	require.Contains(t, errs[1], "line 2")
 	require.Contains(t, errs[2], "line 3")
 }
+
+func TestNonReasoningQualifierWinsOverEffort(t *testing.T) {
+	kind, level, _ := classifyAAQualifiers([]string{"Non-reasoning", "High"})
+	require.Equal(t, aaVariantNonReasoning, kind)
+	require.Equal(t, 0, level)
+
+	idx := newAAMatchIndex([]ArtificialAnalysisModel{
+		{ID: "s55-max", Slug: "claude-sonnet-5-5", Name: "Claude Sonnet 5.5 (Max)", Intelligence: 45},
+		{ID: "s55-high", Slug: "claude-sonnet-5-5-high", Name: "Claude Sonnet 5.5 (High)", Intelligence: 38},
+		{ID: "s55-low", Slug: "claude-sonnet-5-5-low", Name: "Claude Sonnet 5.5 (Low)", Intelligence: 30},
+		{ID: "s55-nr", Slug: "claude-sonnet-5-5-non-reasoning", Name: "Claude Sonnet 5.5 (Non-reasoning, High)", Intelligence: 26},
+	})
+	m := matchFrontierScore(idx, nil, "claude-sonnet-5-5", "high")
+	require.Equal(t, "claude-sonnet-5-5-high", m.variant.model.Slug)
+	require.Equal(t, FrontierMatchExact, m.matchType)
+
+	m = matchFrontierScore(idx, nil, "claude-sonnet-5-5", "none")
+	require.Equal(t, "claude-sonnet-5-5-non-reasoning", m.variant.model.Slug)
+	require.Equal(t, FrontierMatchExact, m.matchType)
+}
+
+// 线上给管理员的规则样例：已弃用模型（AA v5.0.2 指数为 N/A）手动给分，Build Fast 复用 Grok 4.7 的档位。
+func TestFrontierAliasRulesForDeprecatedModels(t *testing.T) {
+	idx := newAAMatchIndex([]ArtificialAnalysisModel{
+		{ID: "g47-low", Slug: "grok-4-7-low", Name: "Grok 4.7 (Low)", Intelligence: 31},
+		{ID: "g47-high", Slug: "grok-4-7-high", Name: "Grok 4.7 (High)", Intelligence: 35.2},
+		{ID: "g47-xhigh", Slug: "grok-4-7", Name: "Grok 4.7 (Xhigh)", Intelligence: 35},
+	})
+	rules, errs := parseFrontierAliasRules(`
+codex-auto-review => -
+grok-4.7-build-fast => Grok 4.7
+gpt-5.6-sol@max => 47
+gpt-5.6-sol@xhigh => 44
+gpt-5.6-sol@default => 39.2
+claude-sonnet-5@none => 23.2
+claude-sonnet-5@default => 31.7
+`)
+	require.Empty(t, errs)
+
+	require.True(t, matchFrontierScore(idx, rules, "codex-auto-review", "").excluded)
+
+	m := matchFrontierScore(idx, rules, "grok-4.7-build-fast", "xhigh")
+	require.Equal(t, FrontierMatchAlias, m.matchType)
+	require.Equal(t, "grok-4-7", m.variant.model.Slug)
+	m = matchFrontierScore(idx, rules, "grok-4.7-build-fast", "low")
+	require.Equal(t, "grok-4-7-low", m.variant.model.Slug)
+
+	m = matchFrontierScore(idx, rules, "gpt-5.6-sol", "xhigh")
+	require.InDelta(t, 44, *m.manualScore, 1e-9)
+	m = matchFrontierScore(idx, rules, "gpt-5.6-sol", "")
+	require.InDelta(t, 39.2, *m.manualScore, 1e-9)
+	require.False(t, matchFrontierScore(idx, rules, "gpt-5.6-sol", "minimal").matched(), "unscored efforts stay unmatched")
+
+	m = matchFrontierScore(idx, rules, "claude-sonnet-5", "none")
+	require.InDelta(t, 23.2, *m.manualScore, 1e-9)
+	require.False(t, matchFrontierScore(idx, rules, "claude-sonnet-5-5", "high").matched(), "exact pattern must not catch sonnet 5.5")
+}
