@@ -2394,19 +2394,18 @@ func (a *Account) IsAnthropicAPIKeyPassthroughEnabled() bool {
 	return ok && enabled
 }
 
-// claudeCodeCompatExtraKey 是 Anthropic API Key（Claude Console）账号的
-// 「Claude Code 兼容模式」开关。字段缺失或类型不正确时按关闭处理。
 const claudeCodeCompatExtraKey = "claude_code_compat"
 
-// IsClaudeCodeCompatEnabled 返回 Anthropic API Key 账号是否显式开启 Claude Code 兼容模式。
-// 开启后，非 Claude Code 客户端的请求走与 OAuth 相同的 Claude Code 模拟（system 重写、
-// metadata、CLI 指纹头和完整 anthropic-beta）。默认关闭，避免改变现有 API Key 透传行为。
+// IsClaudeCodeCompatEnabled uses the account setting when present. Only SelfHold
+// defaults to Claude Code compatibility when the setting has never been saved.
 func (a *Account) IsClaudeCodeCompatEnabled() bool {
-	if a == nil || a.Platform != PlatformAnthropic || a.Type != AccountTypeAPIKey || a.Extra == nil {
+	if a == nil || a.Platform != PlatformAnthropic || a.Type != AccountTypeAPIKey {
 		return false
 	}
-	enabled, ok := a.Extra[claudeCodeCompatExtraKey].(bool)
-	return ok && enabled
+	if value, exists := a.Extra[claudeCodeCompatExtraKey]; exists {
+		return value == true
+	}
+	return a.isSelfHold()
 }
 
 // shouldMimicClaudeCodeForAccount 决定该账号是否需要对非 Claude Code 客户端做完整模拟。

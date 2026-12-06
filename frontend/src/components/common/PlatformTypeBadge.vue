@@ -79,6 +79,7 @@ const { t } = useI18n()
 interface Props {
   platform: AccountPlatform
   type: AccountType
+  selfHold?: boolean
   authMode?: string
   planType?: string
   privacyMode?: string
@@ -104,7 +105,7 @@ const typeLabel = computed(() => {
     case 'setup-token':
       return 'Token'
     case 'apikey':
-      return 'Key'
+      return props.selfHold ? 'SelfHold' : 'Key'
     case 'bedrock':
       return 'AWS'
     case 'service_account':

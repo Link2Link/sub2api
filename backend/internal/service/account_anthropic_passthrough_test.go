@@ -62,6 +62,13 @@ func TestAccount_IsAnthropicAPIKeyPassthroughEnabled(t *testing.T) {
 }
 
 func TestAccount_IsClaudeCodeCompatEnabled(t *testing.T) {
+	t.Run("SelfHold defaults on and respects an explicit opt-out", func(t *testing.T) {
+		account := selfHoldTestAccount()
+		require.True(t, account.IsClaudeCodeCompatEnabled())
+		account.Extra = map[string]any{claudeCodeCompatExtraKey: false}
+		require.False(t, account.IsClaudeCodeCompatEnabled())
+	})
+
 	t.Run("Anthropic API Key 开启", func(t *testing.T) {
 		account := &Account{
 			Platform: PlatformAnthropic,

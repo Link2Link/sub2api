@@ -90,6 +90,14 @@
             {{ t('admin.accounts.cnProviders.apiProtocol.responsesFallbackDesc') }}
           </p>
         </div>
+        <SelfHoldPanelFields
+          v-if="isSelfHold(account)"
+          v-model:url="panel.url"
+          v-model:username="panel.username"
+          v-model:password="panel.password"
+          :has-password="panelPasswordSaved"
+        />
+
         <!-- OpenCode Zen vs GO -->
         <div v-if="isCNApiKeyAccount && account.platform === 'opencode_go'">
           <label class="input-label">{{ t('admin.accounts.cnProviders.accountMode.title') }}</label>
@@ -3487,6 +3495,8 @@ import GroupSelector from '@/components/common/GroupSelector.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import GrokModelDiagnosticsPanel from '@/components/account/GrokModelDiagnosticsPanel.vue'
 import QuotaLimitCard from '@/components/account/QuotaLimitCard.vue'
+import SelfHoldPanelFields from './SelfHoldPanelFields.vue'
+import { isSelfHold, selfHoldCredentials, selfHoldPanelForm } from '@/utils/selfHold'
 import GrokBaseUrlPresets from '@/components/account/GrokBaseUrlPresets.vue'
 import CnBaseUrlPresets from '@/components/account/CnBaseUrlPresets.vue'
 import {
@@ -3715,6 +3725,12 @@ interface TempUnschedRuleForm {
 
 // State
 const submitting = ref(false)
+const panel = ref(selfHoldPanelForm())
+const panelPasswordSaved = computed(() => {
+  const account = props.account
+  return !!account?.credentials_status?.has_selfhold_panel_password &&
+    panel.value.url.trim().replace(/\/+$/, '') === String(account.credentials?.selfhold_panel_url || '').trim().replace(/\/+$/, '')
+})
 const editBaseUrl = ref('https://api.anthropic.com')
 const editApiKey = ref('')
 
@@ -4833,7 +4849,9 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   }
   if (newAccount.platform === 'anthropic' && newAccount.type === 'apikey') {
     anthropicPassthroughEnabled.value = extra?.anthropic_passthrough === true
-    claudeCodeCompatEnabled.value = extra?.claude_code_compat === true
+    claudeCodeCompatEnabled.value = extra?.claude_code_compat === undefined
+      ? isSelfHold(newAccount)
+      : extra.claude_code_compat === true
     anthropicAPIKeyAuthScheme.value = extra?.anthropic_apikey_auth_scheme === 'authorization_bearer'
       ? 'authorization_bearer'
       : 'x_api_key'
@@ -5137,6 +5155,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     selectedErrorCodes.value = []
   }
   editApiKey.value = ''
+  panel.value = selfHoldPanelForm(newAccount.credentials)
   savedBillingBaseUrl.value = billingBaseUrl.value
 }
 
@@ -5794,7 +5813,8 @@ const handleSubmit = async () => {
       // Always update credentials for apikey type to handle model mapping changes
       const newCredentials: Record<string, unknown> = {
         ...currentCredentials,
-        base_url: newBaseUrl
+        base_url: newBaseUrl,
+        ...(isSelfHold(props.account) ? selfHoldCredentials(panel.value) : {})
       }
 
       // 国产供应商：模式与协议写入凭据（决定额度/余额探测与转发端点/格式）。
@@ -6310,8 +6330,8 @@ const handleSubmit = async () => {
       } else {
         delete newExtra.anthropic_passthrough
       }
-      if (claudeCodeCompatEnabled.value) {
-        newExtra.claude_code_compat = true
+      if (isSelfHold(props.account) || claudeCodeCompatEnabled.value) {
+        newExtra.claude_code_compat = claudeCodeCompatEnabled.value
       } else {
         delete newExtra.claude_code_compat
       }

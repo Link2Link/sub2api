@@ -91,6 +91,24 @@ func TestUpdateAccount_ExplicitNewTokenOverwrites(t *testing.T) {
 	require.Equal(t, "sk-old", repo.account.Credentials["api_key"])
 }
 
+func TestSelfHoldUpdateRequiresPasswordForNewPanel(t *testing.T) {
+	repo := &updateAccountCredsRepoStub{account: selfHoldTestAccount()}
+	svc := &adminServiceImpl{accountRepo: repo}
+	creds := map[string]any{"account_mode": "selfhold", selfHoldPanelUser: "viewer", selfHoldPanelURL: "http://panel.example.com/usage", "base_url": "https://models.example.com"}
+	updated, err := svc.UpdateAccount(context.Background(), repo.account.ID, &UpdateAccountInput{Credentials: creds})
+	require.NoError(t, err)
+	require.Equal(t, "panel-password", updated.GetCredential(selfHoldPanelPassword))
+	require.Equal(t, "model-key", updated.GetCredential("api_key"))
+	creds[selfHoldPanelURL] = "https://new-panel.example.com/usage"
+	_, err = svc.UpdateAccount(context.Background(), repo.account.ID, &UpdateAccountInput{Credentials: creds})
+	require.Error(t, err)
+	require.Equal(t, 1, repo.updateCalls)
+	creds[selfHoldPanelPassword] = "updated-panel-pass"
+	updated, err = svc.UpdateAccount(context.Background(), repo.account.ID, &UpdateAccountInput{Credentials: creds})
+	require.NoError(t, err)
+	require.Equal(t, "updated-panel-pass", updated.GetCredential(selfHoldPanelPassword))
+}
+
 func TestUpdateAccount_EmptyCredentialsSkipsUpdate(t *testing.T) {
 	accountID := int64(204)
 	repo := &updateAccountCredsRepoStub{

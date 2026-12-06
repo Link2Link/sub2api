@@ -4,7 +4,7 @@
     <template
       v-if="
         account.platform === 'anthropic' &&
-        (account.type === 'oauth' || account.type === 'setup-token')
+        (account.type === 'oauth' || account.type === 'setup-token' || isSelfHold(account))
       "
     >
       <!-- Loading state -->
@@ -43,6 +43,7 @@
         <!-- 5h Window -->
         <UsageProgressBar
           v-if="usageInfo.five_hour"
+          :precise-percent="isSelfHold(account)"
           label="5h"
           :utilization="usageInfo.five_hour.utilization"
           :resets-at="usageInfo.five_hour.resets_at"
@@ -54,6 +55,7 @@
         <!-- 7d Window (OAuth or Setup Token with passive samples) -->
         <UsageProgressBar
           v-if="usageInfo.seven_day"
+          :precise-percent="isSelfHold(account)"
           label="7d"
           :utilization="usageInfo.seven_day.utilization"
           :resets-at="usageInfo.seven_day.resets_at"
@@ -74,7 +76,8 @@
         <!-- 7d Fable Window (7d_oi) -->
         <UsageProgressBar
           v-if="usageInfo.seven_day_fable"
-          label="7d F"
+          :precise-percent="isSelfHold(account)"
+          :label="isSelfHold(account) ? '7d Fable' : '7d F'"
           :utilization="usageInfo.seven_day_fable.utilization"
           :resets-at="usageInfo.seven_day_fable.resets_at"
           color="amber"
@@ -92,9 +95,9 @@
         button shares its row once usage data exists.
       -->
       <ClaudeResetCreditsCell :account="account" class="mt-1" @redeemed="loadActiveUsage">
-        <template v-if="usageInfo" #pre-actions>
+        <template v-if="usageInfo || isSelfHold(account)" #pre-actions>
           <span
-            v-if="usageInfo.source === 'passive'"
+            v-if="usageInfo?.source === 'passive'"
             class="text-[9px] text-gray-400 dark:text-gray-500 italic"
           >
             {{ t('admin.accounts.usageWindow.passiveSampled') }}
@@ -810,6 +813,7 @@ import {
 } from '@/utils/windowCostEstimate'
 import UsageProgressBar from './UsageProgressBar.vue'
 import AccountQuotaInfo from './AccountQuotaInfo.vue'
+import { isSelfHold } from '@/utils/selfHold'
 import ClaudeResetCreditsCell from './ClaudeResetCreditsCell.vue'
 import OpenAIQuotaResetCell from './OpenAIQuotaResetCell.vue'
 import GrokQuotaProbeCell from './GrokQuotaProbeCell.vue'
@@ -901,12 +905,12 @@ const showUsageWindows = computed(() => {
   if (isMultiProtocolApiKeyPlatform(props.account.platform)) {
     return true
   }
-  return props.account.type === 'oauth' || props.account.type === 'setup-token'
+  return props.account.type === 'oauth' || props.account.type === 'setup-token' || isSelfHold(props.account)
 })
 
 const shouldFetchUsage = computed(() => {
   if (props.account.platform === 'anthropic') {
-    return props.account.type === 'oauth' || props.account.type === 'setup-token'
+    return props.account.type === 'oauth' || props.account.type === 'setup-token' || isSelfHold(props.account)
   }
   if (props.account.platform === 'gemini') {
     return !isGeminiThirdPartyApiKey.value && !isGeminiVertex.value

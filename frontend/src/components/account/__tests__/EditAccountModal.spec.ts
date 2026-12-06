@@ -360,6 +360,29 @@ describe('EditAccountModal', () => {
     wrapper.unmount()
   })
 
+  it('keeps a redacted SelfHold password on edit and requests a new one for a changed panel', async () => {
+    const account = { ...buildAccount(), platform: 'anthropic', type: 'apikey', credentials: {
+      account_mode: 'selfhold', base_url: 'https://models.example.com', selfhold_panel_url: 'https://panel.example.com/usage', selfhold_panel_username: 'viewer'
+    }, credentials_status: { has_api_key: true, has_selfhold_panel_password: true } }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    const compat = wrapper.get('[data-testid="edit-claude-code-compat-toggle"]')
+    expect(compat.attributes('aria-checked')).toBe('true')
+    await compat.trigger('click')
+    const password = wrapper.get<HTMLInputElement>('fieldset input[type="password"]')
+    expect(password.element.value).toBe('')
+    expect(password.element.required).toBe(false)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(updateAccountMock.mock.lastCall?.[1].extra.claude_code_compat).toBe(false)
+    expect(updateAccountMock.mock.lastCall?.[1].credentials).not.toHaveProperty('selfhold_panel_password')
+    await wrapper.get('fieldset input[type="url"]').setValue('https://new-panel.example.com/usage')
+    expect(password.element.required).toBe(true)
+    await password.setValue('updated-password')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(updateAccountMock.mock.lastCall?.[1].credentials).toMatchObject({ selfhold_panel_url: 'https://new-panel.example.com/usage', selfhold_panel_password: 'updated-password' })
+    wrapper.unmount()
+  })
+
   it('uses the saved connection until the administrator changes the upstream', async () => {
     const account = buildAccount()
     account.notes = 'local notes'

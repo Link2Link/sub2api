@@ -443,6 +443,9 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 		Status:      StatusActive,
 		Schedulable: true,
 	}
+	if err := validateSelfHoldAccount(account); err != nil {
+		return nil, err
+	}
 	groupSync := input.GroupSyncEnabled != nil && *input.GroupSyncEnabled
 	if groupSync && input.ProbeEnabled != nil && !*input.ProbeEnabled {
 		return nil, ErrUpstreamBillingGroupSyncRequiresProbe
@@ -668,7 +671,22 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	} else if len(input.Credentials) > 0 {
 		// 敏感子键采用"incoming 没提供就保留"的合并语义：前端响应已脱敏，
 		// 全对象 PUT 编辑时不会再带回 token，避免覆盖时清空已有凭证。
-		account.Credentials = MergePreservingSensitiveCreds(account.Credentials, input.Credentials)
+		merged := MergePreservingSensitiveCreds(account.Credentials, input.Credentials)
+		if merged["account_mode"] != "selfhold" {
+			delete(merged, selfHoldPanelPassword)
+		} else if _, supplied := input.Credentials[selfHoldPanelPassword]; !supplied {
+			// A redacted password can only be reused for its original destination.
+			oldEndpoint, _ := selfHoldUsageEndpoint(account.GetCredential(selfHoldPanelURL))
+			panelURL, _ := merged[selfHoldPanelURL].(string)
+			newEndpoint, err := selfHoldUsageEndpoint(panelURL)
+			if err != nil {
+				return nil, err
+			}
+			if oldEndpoint != newEndpoint {
+				return nil, infraerrors.BadRequest("SELFHOLD_PANEL_AUTH", "Enter the panel password when changing the SelfHold panel URL")
+			}
+		}
+		account.Credentials = merged
 		// 校验并规范化请求头覆写配置（header 名小写化、格式检查）
 		if err := NormalizeHeaderOverrideCredentials(account.Credentials); err != nil {
 			return nil, err
@@ -682,6 +700,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	// 放在 credentials 分支之外：只改账号类型（不带 credentials）的更新同样要拦，
 	// 否则 api_key 账号改成 OAuth 后会把带变量的覆写值留在 OAuth 账号上。
 	if err := ValidateHeaderOverrideVariableUsage(account.Type, account.Credentials); err != nil {
+		return nil, err
+	}
+	if err := validateSelfHoldAccount(account); err != nil {
 		return nil, err
 	}
 	// Extra 使用 map：需要区分“未提供(nil)”与“显式清空({})”。
@@ -1000,6 +1021,15 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 // BulkUpdateAccounts updates multiple accounts in one request.
 // It merges credentials/extra keys instead of overwriting the whole object.
 func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUpdateAccountsInput) (*BulkUpdateAccountsResult, error) {
+	// Panel credentials belong to one destination and are configured per account.
+	for _, key := range []string{selfHoldPanelURL, selfHoldPanelUser, selfHoldPanelPassword} {
+		if _, exists := input.Credentials[key]; exists {
+			return nil, infraerrors.BadRequest("SELFHOLD_PANEL_BULK", "Configure SelfHold panel credentials on the individual account")
+		}
+	}
+	if input.Credentials["account_mode"] == "selfhold" {
+		return nil, infraerrors.BadRequest("SELFHOLD_PANEL_BULK", "Configure SelfHold mode on the individual account")
+	}
 	// Managed probe/session state may only enter through dedicated typed endpoints.
 	input.Extra = sanitizedCodexFingerprintExtraUpdates(input.Extra)
 	input.Extra = stripOpenAIAutoResetCreditManagedExtra(input.Extra, true)

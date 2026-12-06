@@ -207,6 +207,35 @@ async function openCodexImportStep(toggleClicks = 0) {
   return wrapper
 }
 
+describe('CreateAccountModal SelfHold', () => {
+  it('saves panel credentials separately from the upstream model preview', async () => {
+    createAccountMock.mockReset().mockResolvedValue({ id: 42 })
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'SelfHold')
+    const compat = () => wrapper.get('[data-testid="create-claude-code-compat-toggle"]')
+    expect(compat().attributes('aria-checked')).toBe('true')
+    await selectButtonByText(wrapper, 'admin.accounts.claudeConsole')
+    expect(compat().attributes('aria-checked')).toBe('false')
+    await selectButtonByText(wrapper, 'SelfHold')
+    await wrapper.get('[data-tour="account-form-name"]').setValue('SelfHold test')
+    await wrapper.get('input[placeholder="https://api.anthropic.com"]').setValue('https://models.example.com')
+    await wrapper.get('input[type="password"]').setValue('model-key')
+    await wrapper.get('fieldset input[type="url"]').setValue('https://panel.example.com/usage/')
+    await wrapper.get('fieldset input[type="text"]').setValue('viewer')
+    await wrapper.get('fieldset input[type="password"]').setValue('panel-pass')
+    const preview = wrapper.getComponent(ModelWhitelistSelectorStub).props('syncCredentials')
+    expect(preview).toMatchObject({ type: 'apikey', base_url: 'https://models.example.com', api_key: 'model-key' })
+    expect(preview).not.toHaveProperty('selfhold_panel_password')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(createAccountMock.mock.calls[0][0]).toMatchObject({ platform: 'anthropic', type: 'apikey', extra: { claude_code_compat: true }, credentials: {
+      base_url: 'https://models.example.com', api_key: 'model-key', account_mode: 'selfhold',
+      selfhold_panel_url: 'https://panel.example.com/usage', selfhold_panel_username: 'viewer', selfhold_panel_password: 'panel-pass'
+    } })
+    wrapper.unmount()
+  })
+})
+
 describe('CreateAccountModal Claude Code model whitelist', () => {
   it('keeps a new Claude Code account unrestricted after switching from an API key', async () => {
     createAccountMock.mockReset().mockResolvedValue({ id: 42, platform: 'anthropic', type: 'oauth' })

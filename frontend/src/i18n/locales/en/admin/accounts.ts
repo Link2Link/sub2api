@@ -616,6 +616,15 @@ export default {
       accountType: 'Account Type',
       claudeCode: 'Claude Code',
       claudeConsole: 'Claude Console',
+      selfHold: {
+        description: 'API Key + usage panel',
+        panel: 'SelfHold usage panel',
+        url: 'Panel URL',
+        username: 'Panel username',
+        password: 'Panel password',
+        keepPassword: 'Leave blank to keep the saved password',
+        httpHint: 'HTTP transmits panel credentials in cleartext. Use HTTPS when available.'
+      },
       bedrockLabel: 'AWS Bedrock',
       bedrockDesc: 'SigV4 / API Key',
       vertexLabel: 'Agent Platform (Vertex)',
@@ -845,7 +854,7 @@ export default {
         apiKeyAuthSchemeBearer: 'Authorization: Bearer',
         claudeCodeCompat: 'Claude Code compatibility',
         claudeCodeCompatDesc:
-          'Off by default. Sends ordinary requests in Claude Code format and preserves the format of recognized Claude Code clients. Takes precedence over auto passthrough, warmup interception, local web search emulation, and conflicting CLI header overrides. Turn it off to resume your saved settings.',
+          'Enabled by default for SelfHold accounts. Sends ordinary requests in Claude Code format and preserves the format of recognized Claude Code clients. Takes precedence over auto passthrough, warmup interception, local web search emulation, and conflicting CLI header overrides. Turn it off to resume your saved settings.',
         webSearchEmulation: 'Web Search Emulation',
         webSearchEmulationDesc:
           'Enable web search emulation for this API Key account. When a pure web_search request is detected, the gateway calls a third-party search API and constructs the response locally. Default follows channel config.',

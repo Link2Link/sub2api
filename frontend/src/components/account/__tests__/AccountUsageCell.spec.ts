@@ -113,6 +113,19 @@ const cnUsageCellStubs = {
 }
 
 describe('AccountUsageCell', () => {
+  it('loads SelfHold quota from the active usage endpoint and displays all three precise windows', async () => {
+    getUsage.mockResolvedValue({
+      five_hour: { utilization: 9.2 }, seven_day: { utilization: 12.3 }, seven_day_fable: { utilization: 1.1 }
+    })
+    const wrapper = mount(AccountUsageCell, {
+      props: { account: makeAccount({ id: 95001, platform: 'anthropic', type: 'apikey', credentials: { account_mode: 'selfhold' } }) }
+    })
+    await flushPromises()
+    expect(getUsage).toHaveBeenCalledWith(95001)
+    for (const text of ['5h', '9.20%', '7d', '12.30%', '7d Fable', '1.10%']) expect(wrapper.text()).toContain(text)
+    wrapper.unmount()
+  })
+
   it('shows small nonzero Antigravity quota usage', async () => {
     getUsage.mockResolvedValue({
       antigravity_quota: {

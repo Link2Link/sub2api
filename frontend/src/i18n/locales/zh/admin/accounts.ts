@@ -748,6 +748,15 @@ export default {
       accountType: '账号类型',
       claudeCode: 'Claude Code',
       claudeConsole: 'Claude Console',
+      selfHold: {
+        description: 'API Key + 用量面板',
+        panel: 'SelfHold 用量面板',
+        url: '面板 URL',
+        username: '面板用户名',
+        password: '面板密码',
+        keepPassword: '留空保留已保存的密码',
+        httpHint: 'HTTP 会明文传输面板凭据，建议使用 HTTPS。'
+      },
       bedrockLabel: 'AWS Bedrock',
       bedrockDesc: 'SigV4 / API Key',
       vertexLabel: 'Agent Platform (Vertex)',
@@ -967,7 +976,7 @@ export default {
         apiKeyAuthSchemeBearer: 'Authorization: Bearer',
         claudeCodeCompat: 'Claude Code 兼容模式',
         claudeCodeCompatDesc:
-          '默认关闭。开启后，普通客户端按 Claude Code 模拟转发，已识别的 Claude Code 请求保留自身格式。自动透传、预热拦截、本地 Web Search 模拟和与 CLI 身份冲突的请求头覆写暂停生效。关闭后恢复原配置。',
+          'SelfHold 账号默认开启。开启后，普通客户端按 Claude Code 模拟转发，已识别的 Claude Code 请求保留自身格式。自动透传、预热拦截、本地 Web Search 模拟和与 CLI 身份冲突的请求头覆写暂停生效。关闭后恢复原配置。',
         webSearchEmulation: 'Web Search 模拟',
         webSearchEmulationDesc:
           '为该 API Key 账号启用 web search 模拟。客户端发送纯 web_search 请求时，由网关调用第三方搜索 API 并构造响应返回。默认跟随渠道配置。',
