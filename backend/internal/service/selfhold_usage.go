@@ -87,7 +87,7 @@ func fetchSelfHoldUsage(ctx context.Context, account *Account, client *http.Clie
 	if err != nil {
 		return nil, errors.New("could not reach SelfHold usage panel")
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("SelfHold usage panel returned HTTP %d", resp.StatusCode)
 	}

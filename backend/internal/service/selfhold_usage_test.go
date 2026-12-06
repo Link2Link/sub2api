@@ -22,7 +22,7 @@ func selfHoldTestAccount() *Account {
 func TestSelfHoldPanelQuotaAndGatewayCredentials(t *testing.T) {
 	a := selfHoldTestAccount()
 	recorder := httptest.NewRecorder()
-	recorder.Body.WriteString(`{"active":"b","accounts":[{"id":"a","usage":{"error":"inactive"}},{"id":"b","usage":{"five_hour":{"utilization":10,"utilization_precise":9.2,"resets_at":"2026-12-06T12:59:59.807994+00:00"},"seven_day":{"utilization":13,"utilization_precise":12.3},"limits":[{"kind":"weekly_scoped","group":"weekly","percent":90,"scope":{"model":{"display_name":"Sonnet"}}},{"kind":"weekly_scoped","group":"weekly","is_active":false,"percent":2,"percent_precise":1.1,"scope":{"model":{"display_name":"Fable"},"surface":null}}]}}]}`)
+	_, _ = recorder.Body.WriteString(`{"active":"b","accounts":[{"id":"a","usage":{"error":"inactive"}},{"id":"b","usage":{"five_hour":{"utilization":10,"utilization_precise":9.2,"resets_at":"2026-12-06T12:59:59.807994+00:00"},"seven_day":{"utilization":13,"utilization_precise":12.3},"limits":[{"kind":"weekly_scoped","group":"weekly","percent":90,"scope":{"model":{"display_name":"Sonnet"}}},{"kind":"weekly_scoped","group":"weekly","is_active":false,"percent":2,"percent_precise":1.1,"scope":{"model":{"display_name":"Fable"},"surface":null}}]}}]}`)
 	client := &http.Client{Transport: selfHoldTestTransport(func(req *http.Request) (*http.Response, error) {
 		require.Equal(t, "http://panel.example.com/usage/api/usage/all", req.URL.String())
 		user, pass, ok := req.BasicAuth()
