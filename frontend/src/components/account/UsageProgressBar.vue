@@ -48,22 +48,36 @@
         {{ label }}
       </span>
 
-      <!-- Progress bar container -->
-      <div class="h-1.5 w-8 shrink-0 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700">
+      <!--
+        Progress bar container; the steady-pace marker sits inside the track. The track
+        fills the row between a readable minimum and a cap, so stacked bars in one cell
+        share the width of the stats row above and end at the same column.
+      -->
+      <div
+        class="relative h-1.5 min-w-20 max-w-[200px] flex-1 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"
+        :title="paceTitle"
+      >
         <div
           :class="['h-full transition-all duration-300', barClass]"
           :style="{ width: barWidth }"
         ></div>
+        <span
+          v-if="pacePercent !== null"
+          data-testid="usage-pace-marker"
+          aria-hidden="true"
+          class="absolute inset-y-0 w-0.5 -translate-x-1/2 rounded-full bg-gray-900 shadow-[0_0_0_1px_rgba(255,255,255,0.85)] dark:bg-white dark:shadow-[0_0_0_1px_rgba(17,24,39,0.85)]"
+          :style="{ left: `${pacePercent}%` }"
+        ></span>
       </div>
 
-      <!-- Percentage -->
-      <span :class="['w-[32px] shrink-0 text-right text-[10px] font-medium', textClass]">
+      <!-- Percentage: two-decimal values need more room than whole percents. -->
+      <span :class="[precisePercent ? 'w-[38px]' : 'w-[32px]', 'shrink-0 text-right text-[10px] font-medium tabular-nums', textClass]">
         {{ displayPercent }}
       </span>
 
-      <!-- Reset time -->
-      <span v-if="shouldShowResetTime" class="shrink-0 text-[10px] text-gray-400">
-        {{ formatResetTime }}
+      <!-- Reset time: a reserved slot keeps bar ends aligned with or without a countdown. -->
+      <span class="min-w-[40px] shrink-0 whitespace-nowrap text-[10px] text-gray-400">
+        {{ shouldShowResetTime ? formatResetTime : '' }}
       </span>
     </div>
   </div>
@@ -75,6 +89,7 @@ import { useIntervalFn } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import type { WindowStats } from '@/types'
 import { formatCompactNumber } from '@/utils/format'
+import { steadyPacePercent, type UsagePaceWindow } from '@/utils/usagePace'
 
 const props = withDefaults(
   defineProps<{
@@ -92,6 +107,8 @@ const props = withDefaults(
     /** fixed: 最小宽度居中徽章；auto: 限宽截断左对齐（监控页组合标签） */
     labelWidth?: 'fixed' | 'auto'
     precisePercent?: boolean
+    /** Fixed window length ending at resetsAt; enables the steady-pace marker. */
+    paceWindow?: UsagePaceWindow
   }>(),
   { labelWidth: 'fixed' }
 )
@@ -200,6 +217,26 @@ const displayPercent = computed(() => {
       : props.utilization
   )
   return percent > 999 ? '>999%' : `${percent}%`
+})
+
+// Steady-pace reference: hidden when usage is unknown or the bar shows remaining capacity.
+const pacePercent = computed(() => {
+  if (props.utilizationUnknown || props.remainingCapacity) return null
+  return steadyPacePercent(props.resetsAt, props.paceWindow, now.value.getTime())
+})
+
+const PACE_TOLERANCE = 1
+
+const paceTitle = computed(() => {
+  const pace = pacePercent.value
+  if (pace === null) return undefined
+  const diff = props.utilization - pace
+  const state = Math.abs(diff) < PACE_TOLERANCE ? 'paceOnTrack' : diff > 0 ? 'paceAhead' : 'paceBehind'
+  return t('usage.paceTitle', {
+    pace: `${Math.round(pace)}%`,
+    used: displayPercent.value,
+    state: t(`usage.${state}`)
+  })
 })
 
 const shouldShowResetTime = computed(() => {

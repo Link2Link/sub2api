@@ -12,18 +12,18 @@
         <!-- OAuth: 3 rows, Setup Token: 1 row -->
         <div class="flex items-center gap-1">
           <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
-          <div class="h-1.5 w-8 animate-pulse rounded-full bg-gray-200 dark:bg-gray-700"></div>
+          <div class="h-1.5 min-w-20 max-w-[200px] flex-1 animate-pulse rounded-full bg-gray-200 dark:bg-gray-700"></div>
           <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
         </div>
         <template v-if="account.type === 'oauth'">
           <div class="flex items-center gap-1">
             <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
-            <div class="h-1.5 w-8 animate-pulse rounded-full bg-gray-200 dark:bg-gray-700"></div>
+            <div class="h-1.5 min-w-20 max-w-[200px] flex-1 animate-pulse rounded-full bg-gray-200 dark:bg-gray-700"></div>
             <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
           </div>
           <div class="flex items-center gap-1">
             <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
-            <div class="h-1.5 w-8 animate-pulse rounded-full bg-gray-200 dark:bg-gray-700"></div>
+            <div class="h-1.5 min-w-20 max-w-[200px] flex-1 animate-pulse rounded-full bg-gray-200 dark:bg-gray-700"></div>
             <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
           </div>
         </template>
@@ -45,6 +45,7 @@
           v-if="usageInfo.five_hour"
           :precise-percent="isSelfHold(account)"
           label="5h"
+          pace-window="5h"
           :utilization="usageInfo.five_hour.utilization"
           :resets-at="usageInfo.five_hour.resets_at"
           :window-stats="usageInfo.five_hour.window_stats"
@@ -57,6 +58,7 @@
           v-if="usageInfo.seven_day"
           :precise-percent="isSelfHold(account)"
           label="7d"
+          pace-window="7d"
           :utilization="usageInfo.seven_day.utilization"
           :resets-at="usageInfo.seven_day.resets_at"
           :window-stats="usageInfo.seven_day.window_stats"
@@ -68,6 +70,7 @@
         <UsageProgressBar
           v-if="usageInfo.seven_day_sonnet"
           label="7d S"
+          pace-window="7d"
           :utilization="usageInfo.seven_day_sonnet.utilization"
           :resets-at="usageInfo.seven_day_sonnet.resets_at"
           color="purple"
@@ -77,6 +80,7 @@
         <UsageProgressBar
           v-if="usageInfo.seven_day_fable"
           :precise-percent="isSelfHold(account)"
+          pace-window="7d"
           :label="isSelfHold(account) ? '7d Fable' : '7d F'"
           :utilization="usageInfo.seven_day_fable.utilization"
           :resets-at="usageInfo.seven_day_fable.resets_at"
@@ -143,6 +147,7 @@
         <UsageProgressBar
           v-if="usageInfo?.five_hour"
           label="5h"
+          pace-window="5h"
           :utilization="usageInfo.five_hour.utilization"
           :utilization-unknown="usageInfo.five_hour.utilization_unknown"
           :resets-at="usageInfo.five_hour.resets_at"
@@ -153,6 +158,7 @@
         <UsageProgressBar
           v-if="usageInfo?.seven_day"
           label="7d"
+          pace-window="7d"
           :utilization="usageInfo.seven_day.utilization"
           :utilization-unknown="usageInfo.seven_day.utilization_unknown"
           :resets-at="usageInfo.seven_day.resets_at"
@@ -203,12 +209,12 @@
       <div v-else-if="loading" class="space-y-1.5">
         <div class="flex items-center gap-1">
           <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
-          <div class="h-1.5 w-8 animate-pulse rounded-full bg-gray-200 dark:bg-gray-700"></div>
+          <div class="h-1.5 min-w-20 max-w-[200px] flex-1 animate-pulse rounded-full bg-gray-200 dark:bg-gray-700"></div>
           <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
         </div>
         <div class="flex items-center gap-1">
           <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
-          <div class="h-1.5 w-8 animate-pulse rounded-full bg-gray-200 dark:bg-gray-700"></div>
+          <div class="h-1.5 min-w-20 max-w-[200px] flex-1 animate-pulse rounded-full bg-gray-200 dark:bg-gray-700"></div>
           <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
         </div>
       </div>
@@ -313,7 +319,7 @@
       <div v-else-if="loading" class="space-y-1.5">
         <div class="flex items-center gap-1">
           <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
-          <div class="h-1.5 w-8 animate-pulse rounded-full bg-gray-200 dark:bg-gray-700"></div>
+          <div class="h-1.5 min-w-20 max-w-[200px] flex-1 animate-pulse rounded-full bg-gray-200 dark:bg-gray-700"></div>
           <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
         </div>
       </div>
@@ -332,6 +338,7 @@
           :title="bar.title"
           :utilization="bar.utilization"
           :resets-at="bar.resetsAt"
+          :pace-window="bar.paceWindow"
           :window-stats="bar.windowStats"
           :estimated-total-cost="bar.estimatedTotalCost"
           :estimated-total-cost-low-confidence="bar.estimateLowConfidence"
@@ -431,7 +438,7 @@
       <div v-if="loading" class="space-y-1.5">
         <div class="flex items-center gap-1">
           <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
-          <div class="h-1.5 w-8 animate-pulse rounded-full bg-gray-200 dark:bg-gray-700"></div>
+          <div class="h-1.5 min-w-20 max-w-[200px] flex-1 animate-pulse rounded-full bg-gray-200 dark:bg-gray-700"></div>
           <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
         </div>
       </div>
@@ -468,6 +475,7 @@
           <UsageProgressBar
             v-if="grokWeeklyBillingBar"
             label="7d"
+            pace-window="7d"
             :utilization="grokWeeklyBillingBar.utilization"
             :resets-at="grokWeeklyBillingBar.resetsAt"
             :window-stats="grokWeeklyBillingBar.windowStats"
@@ -479,6 +487,7 @@
           <UsageProgressBar
             v-if="grokMonthlyBillingBar"
             label="30d"
+            pace-window="30d"
             :utilization="grokMonthlyBillingBar.utilization"
             :resets-at="grokMonthlyBillingBar.resetsAt"
             :window-stats="grokMonthlyBillingBar.windowStats"
@@ -659,6 +668,7 @@
           <UsageProgressBar
             v-if="quotaWeeklyBar"
             label="7d"
+            pace-window="7d"
             :utilization="quotaWeeklyBar.utilization"
             :resets-at="quotaWeeklyBar.resetsAt"
             color="emerald"
@@ -673,7 +683,7 @@
         <div v-if="loading && !usageInfo" class="space-y-1">
           <div class="flex items-center gap-1">
             <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
-            <div class="h-1.5 w-8 animate-pulse rounded-full bg-gray-200 dark:bg-gray-700"></div>
+            <div class="h-1.5 min-w-20 max-w-[200px] flex-1 animate-pulse rounded-full bg-gray-200 dark:bg-gray-700"></div>
             <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
           </div>
         </div>
@@ -776,6 +786,7 @@
       <UsageProgressBar
         v-if="quotaWeeklyBar"
         label="7d"
+        pace-window="7d"
         :utilization="quotaWeeklyBar.utilization"
         :resets-at="quotaWeeklyBar.resetsAt"
         color="emerald"

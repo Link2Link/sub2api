@@ -1,4 +1,5 @@
 import type { AntigravityQuotaGroup, WindowStats } from '@/types'
+import { usagePaceWindow, type UsagePaceWindow } from '@/utils/usagePace'
 
 export interface QuotaBar {
   key: string
@@ -7,6 +8,8 @@ export interface QuotaBar {
   utilization: number
   resetsAt: string | null
   color: 'indigo' | 'emerald' | 'purple' | 'amber'
+  /** Fixed window length behind resetsAt, when known. */
+  paceWindow?: UsagePaceWindow
 }
 
 export interface AntigravityWindowBar extends QuotaBar {
@@ -33,6 +36,7 @@ export function antigravityWindowBars(
         utilization: Math.round(window.utilization ?? 0),
         rawUtilization: window.utilization ?? 0,
         resetsAt: window.resets_at ?? null,
+        paceWindow: usagePaceWindow(window.window),
         windowStats: window.window_stats ?? null,
         color: family === 'Gemini' ? (weekly ? 'indigo' : 'emerald') : family === 'Argon' ? 'indigo' : weekly ? 'purple' : 'amber',
       })

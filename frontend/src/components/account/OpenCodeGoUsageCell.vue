@@ -9,6 +9,7 @@
       :label="t('admin.accounts.opencodeGo.rollingShort')"
       :utilization="snapshot.data.rolling.percent"
       :resets-at="snapshot.data.rolling.resets_at"
+      pace-window="5h"
       color="indigo"
       data-testid="opencode-go-rolling"
     />
@@ -17,6 +18,7 @@
       :label="t('admin.accounts.opencodeGo.weeklyShort')"
       :utilization="snapshot.data.weekly.percent"
       :resets-at="snapshot.data.weekly.resets_at"
+      pace-window="7d"
       color="emerald"
       data-testid="opencode-go-weekly"
     />
@@ -25,6 +27,7 @@
       :label="t('admin.accounts.opencodeGo.monthlyShort')"
       :utilization="snapshot.data.monthly.percent"
       :resets-at="snapshot.data.monthly.resets_at"
+      pace-window="30d"
       color="amber"
       data-testid="opencode-go-monthly"
     />

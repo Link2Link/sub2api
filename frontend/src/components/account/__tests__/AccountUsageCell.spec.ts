@@ -126,6 +126,22 @@ describe('AccountUsageCell', () => {
     wrapper.unmount()
   })
 
+  it('marks the steady pace on every 5h and 7d Claude window', async () => {
+    const resetIn = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString()
+    getUsage.mockResolvedValue({
+      five_hour: { utilization: 30, resets_at: resetIn(2) },
+      seven_day: { utilization: 20, resets_at: resetIn(48) },
+      seven_day_sonnet: { utilization: 5, resets_at: resetIn(48) },
+      seven_day_fable: { utilization: 1, resets_at: resetIn(48) }
+    })
+    const wrapper = mount(AccountUsageCell, {
+      props: { account: makeAccount({ id: 95002, platform: 'anthropic', type: 'apikey', credentials: { account_mode: 'selfhold' } }) }
+    })
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="usage-pace-marker"]')).toHaveLength(4)
+    wrapper.unmount()
+  })
+
   it('shows small nonzero Antigravity quota usage', async () => {
     getUsage.mockResolvedValue({
       antigravity_quota: {

@@ -66,6 +66,25 @@ describe('MonitorQuotaView', () => {
     expect(html).toContain('bg-red-500')
   })
 
+  it('marks the steady pace only on fixed 5h, weekly and monthly windows', () => {
+    const resetIn = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString()
+    const wrapper = mount(MonitorQuotaView, {
+      props: {
+        snapshot: makeSnapshot({
+          tiers: [
+            { window: '5h', used_percent: 10, reset_at: resetIn(1) },
+            { window: 'weekly', used_percent: 10, reset_at: resetIn(24) },
+            { window: '30d', used_percent: 10, reset_at: resetIn(24) },
+            { window: 'daily', label: 'pro', used_percent: 10, reset_at: resetIn(1) },
+            { window: 'total', used_percent: 10 },
+          ],
+        }),
+      },
+    })
+    expect(wrapper.findAll('[data-testid="monitor-quota-tier"]')).toHaveLength(5)
+    expect(wrapper.findAll('[data-testid="usage-pace-marker"]')).toHaveLength(3)
+  })
+
   it('prefers the real Antigravity windows, including the separate Argon pool', () => {
     const reset = '2026-11-30T19:00:00Z'
     const wrapper = mount(MonitorQuotaView, {

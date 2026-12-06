@@ -19,6 +19,7 @@
         :color="row.color"
         :utilization="row.utilization"
         :resets-at="row.resetsAt"
+        :pace-window="row.paceWindow"
       />
     </div>
 
@@ -44,6 +45,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { MonitorQuotaSnapshot, MonitorQuotaTier, Provider } from '@/api/admin/channelMonitor'
 import { antigravityWindowBars, type QuotaBar } from '@/utils/antigravityQuotaBars'
+import { usagePaceWindow } from '@/utils/usagePace'
 import UsageProgressBar from '@/components/account/UsageProgressBar.vue'
 
 /**
@@ -115,6 +117,7 @@ const tierRows = computed<QuotaBar[]>(() => {
       color: tierColors[rows.length % tierColors.length],
       utilization: tier.used_percent,
       resetsAt: tier.reset_at ?? null,
+      paceWindow: usagePaceWindow(tier.window),
     }
     if (legacy && tier.window === 'total' && tier.label) {
       // These snapshots contain no window duration. Combine identical observations

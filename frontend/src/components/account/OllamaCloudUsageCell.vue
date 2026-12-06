@@ -9,6 +9,7 @@
       label="5h"
       :utilization="snapshot.data.five_hour.used_percent"
       :resets-at="snapshot.data.five_hour.reset_at"
+      pace-window="5h"
       color="indigo"
       data-testid="ollama-cloud-five-hour"
     />
@@ -17,6 +18,7 @@
       label="7d"
       :utilization="snapshot.data.seven_day.used_percent"
       :resets-at="snapshot.data.seven_day.reset_at"
+      pace-window="7d"
       color="emerald"
       data-testid="ollama-cloud-seven-day"
     />

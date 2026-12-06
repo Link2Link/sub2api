@@ -27,6 +27,7 @@
           label="5h"
           :utilization="pool.five_hour.utilization"
           :resets-at="pool.five_hour.resets_at"
+          pace-window="5h"
           color="indigo"
         />
         <UsageProgressBar
@@ -34,6 +35,7 @@
           label="7d"
           :utilization="pool.seven_day.utilization"
           :resets-at="pool.seven_day.resets_at"
+          pace-window="7d"
           color="emerald"
         />
         <UsageProgressBar
@@ -41,6 +43,7 @@
           label="7d S"
           :utilization="pool.seven_day_sonnet.utilization"
           :resets-at="pool.seven_day_sonnet.resets_at"
+          pace-window="7d"
           color="purple"
         />
         <UsageProgressBar
@@ -48,6 +51,7 @@
           label="7d F"
           :utilization="pool.seven_day_fable.utilization"
           :resets-at="pool.seven_day_fable.resets_at"
+          pace-window="7d"
           color="amber"
         />
         <UsageProgressBar
@@ -55,6 +59,7 @@
           label="30d"
           :utilization="pool.thirty_day.utilization"
           :resets-at="pool.thirty_day.resets_at"
+          pace-window="30d"
           color="purple"
         />
         <div
@@ -118,6 +123,7 @@
             :label="bar.label"
             :utilization="bar.utilization"
             :resets-at="bar.resetsAt"
+            :pace-window="bar.paceWindow"
             :color="bar.color"
           />
         </div>
@@ -193,12 +199,14 @@ import type {
 } from '@/types'
 import { formatDateTime } from '@/utils/format'
 import UsageProgressBar from './UsageProgressBar.vue'
+import { usagePaceWindow, type UsagePaceWindow } from '@/utils/usagePace'
 
 interface UpstreamUsageBar {
   key: string
   label: string
   utilization: number
   resetsAt?: string | null
+  paceWindow?: UsagePaceWindow
   color: 'indigo' | 'emerald' | 'purple' | 'amber'
   tooltip: string
 }
@@ -308,6 +316,7 @@ const bars = computed<UpstreamUsageBar[]>(() => {
         label: '7d',
         utilization: calcUtilization(used, sub.weekly_limit_usd),
         resetsAt,
+        paceWindow: '7d',
         color: 'emerald',
         tooltip: `${t('admin.accounts.upstreamBilling.usageWeekly')}: ${formatUSD(used)} / ${formatUSD(sub.weekly_limit_usd)}`
       })
@@ -337,6 +346,7 @@ const bars = computed<UpstreamUsageBar[]>(() => {
         label: rl.window,
         utilization: calcUtilization(rl.used, rl.limit),
         resetsAt: rl.reset_at ?? null,
+        paceWindow: usagePaceWindow(rl.window),
         color: colorMap[rl.window] ?? 'indigo',
         tooltip: `${rl.window}: ${formatUSD(rl.used)} / ${formatUSD(rl.limit)}`
       })

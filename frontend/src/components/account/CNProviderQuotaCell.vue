@@ -15,6 +15,7 @@
         :color="tier.window === 'weekly' ? 'emerald' : 'indigo'"
         :utilization="tier.used_percent"
         :resets-at="tier.reset_at"
+        :pace-window="usagePaceWindow(tier.window)"
         :window-stats="windowStatsFor(tier.window)"
         :estimated-total-cost="estimatedTotalCostFor(tier)"
         :estimated-total-cost-low-confidence="estimateLowConfidenceFor(tier)"
@@ -69,6 +70,7 @@ import { adminAPI } from '@/api/admin'
 import type { CNProviderQuotaProbeResult, CNQuotaTier } from '@/api/admin/cnProviders'
 import type { Account, WindowStats } from '@/types'
 import { estimateWindowTotalCost, isEstimateLowConfidence } from '@/utils/windowCostEstimate'
+import { usagePaceWindow } from '@/utils/usagePace'
 import { cnQuotaCellVisible } from './credentialsBuilder'
 import UsageProgressBar from './UsageProgressBar.vue'
 
