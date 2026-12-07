@@ -68,6 +68,65 @@ func TestAntigravityNeonWireModel(t *testing.T) {
 	}
 }
 
+// Replay a multi-frame thought whose last delta shares a frame with the first
+// answer part. A Responses client must be able to reconstruct both by item ID.
+func TestAntigravityNeonThoughtToAnswerStream(t *testing.T) {
+	for _, protocol := range []string{"chat", "responses"} {
+		t.Run(protocol, func(t *testing.T) {
+			up := &queuedHTTPUpstreamStub{responses: []*http.Response{agFixture(
+				`{"response":{"candidates":[{"content":{"parts":[{"thought":true,"text":"Plan. "}]}}]}}`,
+				`{"response":{"candidates":[{"content":{"parts":[{"thought":true,"text":"Ready.","thoughtSignature":"sig"},{"text":"答案"}]},"finishReason":"STOP"}]}}`,
+			)}}
+			_, wire, _, _, err := forwardAntigravityFixture(t, protocol, true, up)
+			require.NoError(t, err)
+			var thinking, answer, reasoningID string
+			var types []string
+			for _, data := range collectSSEDataPayloads(t, wire) {
+				e := gjson.Parse(data)
+				if protocol == "chat" {
+					thinking += e.Get("choices.0.delta.reasoning_content").String()
+					answer += e.Get("choices.0.delta.content").String()
+					continue
+				}
+				typ := e.Get("type").String()
+				types = append(types, typ)
+				if strings.HasPrefix(typ, "response.reasoning_summary_") {
+					require.NotEmpty(t, reasoningID)
+					require.Equal(t, reasoningID, e.Get("item_id").String())
+					require.Equal(t, "0", e.Get("output_index").String())
+					require.Equal(t, "0", e.Get("summary_index").String())
+				}
+				switch typ {
+				case "response.output_item.added":
+					if e.Get("item.type").String() == "reasoning" {
+						reasoningID = e.Get("item.id").String()
+					}
+				case "response.reasoning_summary_text.delta":
+					thinking += e.Get("delta").String()
+				case "response.reasoning_summary_text.done":
+					require.Equal(t, thinking, e.Get("text").String())
+				case "response.reasoning_summary_part.done":
+					require.Equal(t, thinking, e.Get("part.text").String())
+				case "response.output_text.delta":
+					require.NotEqual(t, reasoningID, e.Get("item_id").String())
+					answer += e.Get("delta").String()
+				case "response.completed":
+					require.Equal(t, thinking, e.Get("response.output.0.summary.0.text").String())
+					require.Equal(t, answer, e.Get("response.output.1.content.0.text").String())
+				}
+			}
+			require.Equal(t, "Plan. Ready.", thinking)
+			require.Equal(t, "答案", answer)
+			if protocol == "responses" {
+				require.Equal(t, []string{"response.created", "response.output_item.added", "response.reasoning_summary_part.added",
+					"response.reasoning_summary_text.delta", "response.reasoning_summary_text.delta", "response.reasoning_summary_text.done",
+					"response.reasoning_summary_part.done", "response.output_item.done", "response.output_item.added", "response.content_part.added",
+					"response.output_text.delta", "response.output_text.done", "response.content_part.done", "response.output_item.done", "response.completed"}, types)
+			}
+		})
+	}
+}
+
 func TestAntigravityNeonWireAliasAndSearch(t *testing.T) {
 	up := &queuedHTTPUpstreamStub{responses: []*http.Response{antigravityCompatSuccessResponse()}}
 	s := newAntigravityCompatService(config.GatewayConfig{}, up)
