@@ -346,6 +346,22 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     wrapper.unmount()
   })
 
+  it('creates an OpenAI account with an explicit service tier', async () => {
+    const wrapper = mountModal()
+    expect(wrapper.find('[data-testid="openai-service-tier"]').exists()).toBe(false)
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'API Key')
+    const tier = wrapper.get<HTMLSelectElement>('[data-testid="openai-service-tier"]')
+    expect(tier.element.value).toBe('inherit')
+    await tier.setValue('ultrafast')
+    await wrapper.get('[data-tour="account-form-name"]').setValue('tier test')
+    await wrapper.get('form input[type="password"]').setValue('synthetic-key')
+    await wrapper.get('#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(createAccountMock.mock.lastCall?.[0]?.extra?.openai_service_tier).toBe('ultrafast')
+    wrapper.unmount()
+  })
+
   it('can create a passthrough account with model filtering enabled', async () => {
     const wrapper = mountModal()
     await selectButtonByText(wrapper, 'OpenAI')

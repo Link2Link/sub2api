@@ -2588,38 +2588,45 @@ func openAIModelSupportsUltrafast(model string) bool {
 	return isOpenAIGPT6AstraModel(normalized) || normalized == "gpt-6.1-sol" || normalized == "gpt-6.2-sol" || normalized == "gpt-6.2-astra"
 }
 
-// openAIGroupForcedServiceTier returns the service_tier that the trusted request
-// Group forces onto an OpenAI-account request for the given upstream model, or
-// "" when the group forces nothing and the client's value is kept.
-//
-// The two group flags are independent and resolve as Ultrafast > Fast > client:
-//   - ForceOpenAIUltrafast applies only to models that support Ultrafast
-//     (openAIModelSupportsUltrafast) and yields "ultrafast".
-//   - Otherwise ForceOpenAIFast yields "priority", for every model.
-//
-// So a group with only ForceOpenAIUltrafast leaves unsupported models to the
-// client, and a group with both flags falls back to Fast for them.
-func openAIGroupForcedServiceTier(ctx context.Context, account *Account, model string) string {
-	if ctx == nil || account == nil || account.Platform != PlatformOpenAI {
+// openAIAccountSupportsUltrafast checks the upstream model and, for GPT-6.2
+// subscription requests, the selected account's plan or workspace grant.
+func openAIAccountSupportsUltrafast(account *Account, model string) bool {
+	if !openAIModelSupportsUltrafast(model) {
+		return false
+	}
+	base := openai.GPT62ModelID(model)
+	if base == "" || !account.IsOpenAIOAuthLike() || gpt62PlanIncludesUltrafast(account, base) {
+		return true
+	}
+	metadata, ok := account.GetUpstreamModelMetadata(base)
+	return ok && gjson.GetBytes(metadata.CodexToolCapabilities["service_tiers"], `#(id=="ultrafast")`).Exists()
+}
+
+// openAIForcedServiceTier resolves an explicit account tier before the group flags.
+// An empty result retains the client's tier. Global Fast policy runs afterwards.
+func openAIForcedServiceTier(ctx context.Context, account *Account, model string) string {
+	if account == nil || account.Platform != PlatformOpenAI {
+		return ""
+	}
+	tier, _ := account.Extra[openAIServiceTierExtraKey].(string)
+	switch tier {
+	case "default", OpenAIFastTierPriority:
+		return tier
+	case OpenAIFastTierUltrafast:
+		if openAIAccountSupportsUltrafast(account, model) {
+			return tier
+		}
+		return OpenAIFastTierPriority
+	}
+	if ctx == nil {
 		return ""
 	}
 	group, _ := ctx.Value(ctxkey.Group).(*Group)
 	if !IsGroupContextValid(group) || !groupSupportsOpenAIFast(group.Platform) {
 		return ""
 	}
-	if group.ForceOpenAIUltrafast && openAIModelSupportsUltrafast(model) {
-		// Resolve the published Pro entitlement first, then account-specific grants.
-		if base := openai.GPT62ModelID(model); base != "" && account.IsOpenAIOAuthLike() {
-			if gpt62PlanIncludesUltrafast(account, base) {
-				return OpenAIFastTierUltrafast
-			}
-			metadata, ok := account.GetUpstreamModelMetadata(base)
-			if ok && gjson.GetBytes(metadata.CodexToolCapabilities["service_tiers"], `#(id=="ultrafast")`).Exists() {
-				return OpenAIFastTierUltrafast
-			}
-		} else {
-			return OpenAIFastTierUltrafast
-		}
+	if group.ForceOpenAIUltrafast && openAIAccountSupportsUltrafast(account, model) {
+		return OpenAIFastTierUltrafast
 	}
 	if group.ForceOpenAIFast {
 		return OpenAIFastTierPriority
@@ -2631,11 +2638,8 @@ func openAIGroupForcedServiceTier(ctx context.Context, account *Account, model s
 // body. When action=filter it removes the service_tier field; when
 // action=block it returns (body, *OpenAIFastBlockedError). On pass it
 // normalizes the service_tier value (e.g. client alias "fast" → "priority").
-// action=force_priority rewrites any matched known tier to "priority". Before
-// the global policy is evaluated, a trusted request Group with
-// ForceOpenAIFast enabled unconditionally sets service_tier to "priority";
-// ForceOpenAIUltrafast sets it to "ultrafast" for models that support it and
-// takes precedence there (see openAIGroupForcedServiceTier).
+// action=force_priority rewrites any matched known tier to "priority".
+// Account and group overrides are resolved before the global policy.
 // The global policy remains authoritative and may still pass, filter, or block
 // that final value.
 //
@@ -2648,10 +2652,10 @@ func (s *OpenAIGatewayService) applyOpenAIFastPolicyToBody(ctx context.Context, 
 	if len(body) == 0 {
 		return body, nil
 	}
-	if forcedTier := openAIGroupForcedServiceTier(ctx, account, model); forcedTier != "" {
+	if forcedTier := openAIForcedServiceTier(ctx, account, model); forcedTier != "" {
 		updated, err := sjson.SetBytes(body, "service_tier", forcedTier)
 		if err != nil {
-			return body, fmt.Errorf("force group service_tier %s on body: %w", forcedTier, err)
+			return body, fmt.Errorf("force service_tier %s on body: %w", forcedTier, err)
 		}
 		body = updated
 	}
@@ -2735,9 +2739,7 @@ func writeOpenAIFastPolicyBlockedResponse(c *gin.Context, err *OpenAIFastBlocked
 //   - filter: returns a copy with top-level service_tier removed
 //   - force_priority: keeps service_tier and rewrites it to "priority"
 //   - block: returns (frame, *OpenAIFastBlockedError)
-//   - Group ForceOpenAIFast / ForceOpenAIUltrafast: sets priority / ultrafast
-//     (ultrafast only for models that support it) first, then applies the
-//     global rule
+//   - Account/group overrides apply before the global rule, as on HTTP.
 //
 // Only frames whose "type" field strictly equals "response.create" are
 // inspected/mutated. Any other frame type — including the empty string —
@@ -2776,10 +2778,10 @@ func (s *OpenAIGatewayService) applyOpenAIFastPolicyToWSResponseCreate(
 	if frameType != "response.create" {
 		return frame, nil, nil
 	}
-	if forcedTier := openAIGroupForcedServiceTier(ctx, account, model); forcedTier != "" {
+	if forcedTier := openAIForcedServiceTier(ctx, account, model); forcedTier != "" {
 		updated, err := sjson.SetBytes(frame, "service_tier", forcedTier)
 		if err != nil {
-			return frame, nil, fmt.Errorf("force group service_tier %s in ws frame: %w", forcedTier, err)
+			return frame, nil, fmt.Errorf("force service_tier %s in ws frame: %w", forcedTier, err)
 		}
 		frame = updated
 	}

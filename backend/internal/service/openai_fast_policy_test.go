@@ -681,6 +681,51 @@ func TestOpenAIModelSupportsUltrafast(t *testing.T) {
 	}
 }
 
+func TestOpenAIAccountServiceTier(t *testing.T) {
+	ctx := openAIUltrafastGroupContext()
+	const supported = "gpt-6.1-sol"
+	for _, tc := range []struct {
+		name, tier, model, want string
+	}{
+		{"inherit group", "", supported, "ultrafast"},
+		{"standard overrides group and client", "default", supported, "default"},
+		{"fast overrides ultrafast group", "priority", supported, "priority"},
+		{"ultrafast supported", "ultrafast", supported, "ultrafast"},
+		{"ultrafast unsupported model", "ultrafast", "gpt-5.6-sol", "priority"},
+		{"ultrafast without subscription grant", "ultrafast", "gpt-6.2-astra", "priority"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			account := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+			if tc.tier != "" {
+				account.Extra = map[string]any{openAIServiceTierExtraKey: tc.tier}
+				require.Equal(t, tc.want, openAIForcedServiceTier(context.Background(), account, tc.model))
+			}
+			svc := newOpenAIGatewayServiceWithSettings(t, DefaultOpenAIFastPolicySettings())
+			for _, body := range [][]byte{[]byte(`{"type":"response.create"}`), []byte(`{"type":"response.create","service_tier":"flex"}`)} {
+				out, err := svc.applyOpenAIFastPolicyToBody(ctx, account, tc.model, body)
+				require.NoError(t, err)
+				require.Equal(t, tc.want, gjson.GetBytes(out, "service_tier").String())
+				frame, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(ctx, account, tc.model, body)
+				require.NoError(t, err)
+				require.Nil(t, blocked)
+				require.JSONEq(t, string(out), string(frame))
+			}
+		})
+	}
+	t.Run("global filter applies to account tier", func(t *testing.T) {
+		account := &Account{Platform: PlatformOpenAI, Extra: map[string]any{openAIServiceTierExtraKey: OpenAIFastTierPriority}}
+		svc := newOpenAIGatewayServiceWithSettings(t, openAIFastFilterPriorityPolicy())
+		body := []byte(`{"type":"response.create","service_tier":"ultrafast"}`)
+		out, err := svc.applyOpenAIFastPolicyToBody(ctx, account, supported, body)
+		require.NoError(t, err)
+		require.False(t, gjson.GetBytes(out, "service_tier").Exists())
+		frame, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(ctx, account, supported, body)
+		require.NoError(t, err)
+		require.Nil(t, blocked)
+		require.JSONEq(t, string(out), string(frame))
+	})
+}
+
 func TestOpenAIGroupForcedServiceTier(t *testing.T) {
 	openAIAccount := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth}
 	const sol, astra, unsupported = "gpt-6.1-sol", "gpt-6-astra", "gpt-5.6-sol"
@@ -720,7 +765,7 @@ func TestOpenAIGroupForcedServiceTier(t *testing.T) {
 		{name: "unhydrated group", ctx: context.WithValue(context.Background(), ctxkey.Group, &Group{ID: 7, Platform: PlatformOpenAI, Status: StatusActive, ForceOpenAIFast: true, ForceOpenAIUltrafast: true}), account: openAIAccount, model: sol, want: ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, openAIGroupForcedServiceTier(tt.ctx, tt.account, tt.model))
+			require.Equal(t, tt.want, openAIForcedServiceTier(tt.ctx, tt.account, tt.model))
 		})
 	}
 }

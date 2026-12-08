@@ -773,6 +773,10 @@ export default {
         codexImageToolBadgeEnabled: 'Hosted bridge on',
         codexImageToolBadgeDisabled: 'No hosted injection',
         codexImageToolBadgeBlock: 'Client image tools stripped',
+        serviceTier: 'Service tier',
+        serviceTierInherit: 'Inherit from group',
+        serviceTierStandard: 'Standard',
+        serviceTierHint: 'A selected tier overrides the group and client settings. UltraFast falls back to Fast if the account or model lacks support. The global Fast policy applies last.',
         compactMode: 'Compact mode',
         compactModeDesc:
           'Controls how this account participates in /responses/compact routing. Auto follows probe results, Force On always allows, Force Off always excludes.',

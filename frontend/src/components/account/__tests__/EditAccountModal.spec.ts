@@ -427,6 +427,26 @@ describe('EditAccountModal', () => {
     wrapper.unmount()
   })
 
+  it.each(['default', 'inherit'])('loads the account service tier and saves %s', async (choice) => {
+    const account = buildAccount()
+    account.extra = { openai_service_tier: 'priority', other_setting: true }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    const tier = wrapper.get<HTMLSelectElement>('[data-testid="openai-service-tier"]')
+    expect(tier.element.value).toBe('priority')
+    await tier.setValue(choice)
+    await wrapper.get('#edit-account-form').trigger('submit.prevent')
+    const extra = updateAccountMock.mock.lastCall?.[1]?.extra
+    expect(extra.other_setting).toBe(true)
+    if (choice === 'inherit') {
+      expect(extra).not.toHaveProperty('openai_service_tier')
+    } else {
+      expect(extra.openai_service_tier).toBe('default')
+    }
+    wrapper.unmount()
+  })
+
   it('loads the saved model filter and removes it when passthrough is disabled', async () => {
     const account = buildAccount()
     account.extra = { openai_passthrough: true, openai_passthrough_model_filter: true }

@@ -59,7 +59,7 @@ func TestGPT62IdentityEffortAndSampling(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, changed)
 		require.JSONEq(t, `{"include":["reasoning.encrypted_content"]}`, string(body))
-		require.Equal(t, "ultrafast", openAIGroupForcedServiceTier(context.WithValue(context.Background(), ctxkey.Group, &Group{ID: 1, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, ForceOpenAIUltrafast: true}), &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}, base))
+		require.Equal(t, "ultrafast", openAIForcedServiceTier(context.WithValue(context.Background(), ctxkey.Group, &Group{ID: 1, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, ForceOpenAIUltrafast: true}), &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}, base))
 	}
 	for _, model := range []string{"gpt-6.2", "gpt-6.2-foo", "gpt-6.2-sol-preview", "gpt-6.2-astra-law"} {
 		require.Empty(t, normalizeKnownOpenAICodexModel(model))
@@ -192,13 +192,13 @@ func TestGPT62OfflineCodexCatalogAndAccountTiers(t *testing.T) {
 				require.NotContains(t, string(caps["service_tiers"]), "ultrafast")
 				group := &Group{ID: 1, Status: StatusActive, Hydrated: true, Platform: PlatformOpenAI, ForceOpenAIUltrafast: true}
 				ctx := context.WithValue(context.Background(), ctxkey.Group, group)
-				require.Empty(t, openAIGroupForcedServiceTier(ctx, account, tc.model))
+				require.Empty(t, openAIForcedServiceTier(ctx, account, tc.model))
 				group.ForceOpenAIFast = true
 				account.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{Models: map[string]UpstreamModelMetadata{tc.model: {ID: tc.model, CodexToolCapabilities: map[string]json.RawMessage{"service_tiers": json.RawMessage(`[{"id":"priority"}]`)}}}})
-				require.Equal(t, "priority", openAIGroupForcedServiceTier(ctx, account, tc.model))
+				require.Equal(t, "priority", openAIForcedServiceTier(ctx, account, tc.model))
 				// An account which actually advertises Ultrafast keeps that capability.
 				account.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{Models: map[string]UpstreamModelMetadata{tc.model: {ID: tc.model, CodexToolCapabilities: map[string]json.RawMessage{"service_tiers": json.RawMessage(`[{"id":"ultrafast","name":"Ultrafast"}]`)}}}})
-				require.Equal(t, "ultrafast", openAIGroupForcedServiceTier(ctx, account, tc.model+"-max"))
+				require.Equal(t, "ultrafast", openAIForcedServiceTier(ctx, account, tc.model+"-max"))
 				require.Contains(t, string(accountCodexToolCapabilities(account, tc.model)["service_tiers"]), "ultrafast")
 			}
 		}
@@ -279,7 +279,7 @@ func TestGPT62SubscriptionUltrafastInManifestAndForcedRequests(t *testing.T) {
 				require.Equal(t, "account Fast", tiers[0].(map[string]any)["description"])
 			}
 			ctx := context.WithValue(context.Background(), ctxkey.Group, group)
-			forced := openAIGroupForcedServiceTier(ctx, &account, account.GetMappedModel("public")+"-max")
+			forced := openAIForcedServiceTier(ctx, &account, account.GetMappedModel("public")+"-max")
 			if tc.want {
 				require.Len(t, tiers, 2)
 				require.Equal(t, "ultrafast", tiers[1].(map[string]any)["id"])

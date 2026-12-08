@@ -2849,6 +2849,17 @@ func TestOpenAIGatewayService_OAuthLegacy_GroupForceOpenAIUltrafast(t *testing.T
 		require.Equal(t, OpenAIFastTierUltrafast, *result.ServiceTier)
 	})
 
+	t.Run("account standard overrides client and group in outbound body and usage", func(t *testing.T) {
+		account.Extra[openAIServiceTierExtraKey] = "default"
+		t.Cleanup(func() { delete(account.Extra, openAIServiceTierExtraKey) })
+		result, upstream, err := forward(t, DefaultOpenAIFastPolicySettings(),
+			[]byte(`{"model":"gpt-6.1-sol","stream":false,"service_tier":"priority","input":"hi"}`))
+		require.NoError(t, err)
+		require.Equal(t, "default", gjson.GetBytes(upstream.lastBody, "service_tier").String())
+		require.NotNil(t, result.ServiceTier)
+		require.Equal(t, "default", *result.ServiceTier)
+	})
+
 	t.Run("global ultrafast filter remains authoritative", func(t *testing.T) {
 		result, upstream, err := forward(t, &OpenAIFastPolicySettings{Rules: []OpenAIFastPolicyRule{{
 			ServiceTier: OpenAIFastTierUltrafast, Action: BetaPolicyActionFilter, Scope: BetaPolicyScopeAll,

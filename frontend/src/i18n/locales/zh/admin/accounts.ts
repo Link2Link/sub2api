@@ -896,6 +896,10 @@ export default {
         codexImageToolBadgeEnabled: 'Hosted 桥接已开启',
         codexImageToolBadgeDisabled: '不注入 Hosted 工具',
         codexImageToolBadgeBlock: '客户端图片工具已移除',
+        serviceTier: '服务档位',
+        serviceTierInherit: '继承分组',
+        serviceTierStandard: '普通',
+        serviceTierHint: '指定档位会覆盖分组和客户端设置。账号或模型不支持 UltraFast 时使用 Fast。全局 Fast 策略最后生效。',
         compactMode: 'Compact 模式',
         compactModeDesc:
           '控制本账号在 /responses/compact 调度中的参与方式。Auto 跟随探测结果，Force On 强制允许，Force Off 强制排除。',

@@ -360,6 +360,19 @@ func normalizeAccountConcurrency(platform, accountType string, concurrency int) 
 	return concurrency
 }
 
+func validateOpenAIServiceTierExtra(platform string, extra map[string]any) error {
+	raw, exists := extra[openAIServiceTierExtraKey]
+	if !exists || platform != PlatformOpenAI {
+		return nil
+	}
+	switch raw {
+	case "default", OpenAIFastTierPriority, OpenAIFastTierUltrafast:
+		return nil
+	default:
+		return infraerrors.BadRequest("OPENAI_SERVICE_TIER_INVALID", "openai_service_tier must be default, priority, or ultrafast")
+	}
+}
+
 // ValidateOpenAILongContextBillingExtra validates the OpenAI account billing flag when present.
 func ValidateOpenAILongContextBillingExtra(platform string, extra map[string]any) error {
 	if platform != PlatformOpenAI {
@@ -416,6 +429,9 @@ func normalizeOpenAILongContextBillingUpdateExtra(account *Account, input *Updat
 // Grok media eligibility helpers live in account_grok_media_eligibility.go.
 
 func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]any) (*Account, error) {
+	if err := validateOpenAIServiceTierExtra(input.Platform, accountExtra); err != nil {
+		return nil, err
+	}
 	if input.Platform == PlatformTypeSafe && input.Type != AccountTypeAPIKey {
 		return nil, errors.New("typesafe accounts only support apikey credentials")
 	}
@@ -605,6 +621,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	}
 	var normalizedExtra map[string]any
 	if input.Extra != nil {
+		if err := validateOpenAIServiceTierExtra(account.Platform, input.Extra); err != nil {
+			return nil, err
+		}
 		normalizedExtra, err = normalizeOpenAILongContextBillingUpdateExtra(account, input)
 		if err != nil {
 			return nil, err
@@ -1003,9 +1022,14 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 	delete(updates, OllamaCloudUsageSnapshotExtraKey)
 	delete(updates, OpenCodeGoUsageAutoRefreshExtraKey)
 	delete(updates, OpenCodeGoUsageSnapshotExtraKey)
-	if _, exists := updates[openAILongContextBillingEnabledKey]; exists {
+	_, hasBilling := updates[openAILongContextBillingEnabledKey]
+	_, hasTier := updates[openAIServiceTierExtraKey]
+	if hasBilling || hasTier {
 		account, err := s.accountRepo.GetByID(ctx, id)
 		if err != nil {
+			return err
+		}
+		if err := validateOpenAIServiceTierExtra(account.Platform, updates); err != nil {
 			return err
 		}
 		if err := ValidateOpenAILongContextBillingExtra(account.Platform, updates); err != nil {
