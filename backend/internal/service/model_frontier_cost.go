@@ -124,7 +124,7 @@ func (s *ModelFrontierService) quoteGroupCost(ctx context.Context, group *Group,
 		return nil
 	}
 	explicit := explicitContextPricingFields(resolved, pricingContext)
-	if !s.billing.HasIdentifiedTokenPricing(model) && !(explicit.input && explicit.output) {
+	if !s.billing.HasIdentifiedTokenPricing(model) && (!explicit.input || !explicit.output) {
 		return nil
 	}
 	card := s.billing.pricingService.GetIdentifiedModelPricing(model)
