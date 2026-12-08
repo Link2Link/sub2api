@@ -90,7 +90,7 @@ func TestChatFallbackResponseObservationReachesUsage(t *testing.T) {
 				continue
 			}
 			t.Run(endpoint+"/"+tt.name, func(t *testing.T) {
-				request := map[string]any{"model": "gpt-5.4", "stream": tt.stream}
+				request := map[string]any{"model": "gpt-5.4", "stream": tt.stream, "service_tier": "ultrafast"}
 				if endpoint == "messages" {
 					request["max_tokens"] = 32
 					request["messages"] = []map[string]string{{"role": "user", "content": "hi"}}
@@ -114,6 +114,7 @@ func TestChatFallbackResponseObservationReachesUsage(t *testing.T) {
 					result, err = svc.ForwardAsAnthropic(context.Background(), c, account, body, "", "")
 				} else {
 					account = forceChatResponsesFallbackAccount()
+					account.Extra[openAIServiceTierExtraKey] = "priority"
 					result, err = svc.Forward(context.Background(), c, account, body)
 				}
 				if tt.readError || tt.invalidTool {
@@ -145,6 +146,14 @@ func TestChatFallbackResponseObservationReachesUsage(t *testing.T) {
 				}))
 				require.NotNil(t, usageRepo.lastLog)
 				log := usageRepo.lastLog
+				wireTier := gjson.GetBytes(upstream.lastBody, "service_tier")
+				if endpoint == "messages" {
+					require.False(t, wireTier.Exists(), "conversion drops the client-only field")
+					require.Equal(t, new("Standard"), log.PlatformNote)
+				} else {
+					require.Equal(t, "priority", wireTier.String())
+					require.Equal(t, new("Fast"), log.PlatformNote)
+				}
 				if tt.model == "" {
 					require.Nil(t, log.UpstreamResponseModel)
 					require.Nil(t, log.UpstreamModelMismatch)

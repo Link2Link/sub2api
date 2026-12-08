@@ -80,7 +80,8 @@ func TestRecordCyberPolicyUsageLog_BillsRealUpstreamTokens(t *testing.T) {
 	// 与 WS cyber / 正常请求口径一致（不再是 tokens=0 免费行）。
 	svc.RecordCyberPolicyUsageLog(context.Background(), CyberPolicyUsageInput{
 		APIKey:       &APIKey{ID: 2, User: &User{ID: 1}},
-		Account:      &Account{ID: 3},
+		Account:      &Account{ID: 3, Platform: PlatformOpenAI},
+		PlatformNote: new("UltraFast"),
 		RequestID:    "rid-cyber-stream",
 		Model:        "gpt-5.1",
 		Stream:       true,
@@ -94,6 +95,7 @@ func TestRecordCyberPolicyUsageLog_BillsRealUpstreamTokens(t *testing.T) {
 	require.Equal(t, 1200, usageRepo.lastLog.InputTokens)
 	require.Equal(t, 300, usageRepo.lastLog.OutputTokens)
 	require.Equal(t, RequestTypeCyberBlocked, usageRepo.lastLog.RequestType, "cyber 行须标 request_type=cyber")
+	require.Equal(t, new("UltraFast"), usageRepo.lastLog.PlatformNote)
 	require.True(t, usageRepo.lastLog.Stream, "cyber 不覆盖真实 stream 字段")
 
 	expected := expectedOpenAICost(t, svc, "gpt-5.1", usage, 1.1)
@@ -3041,6 +3043,17 @@ func TestGatewayServiceCalculateRecordUsageCost_ChannelImageBillingNormalizesMis
 	require.InDelta(t, 0.44, cost.ActualCost, 1e-12)
 }
 
+func TestUsagePlatformNote(t *testing.T) {
+	account := &Account{Platform: PlatformOpenAI}
+	for tier, note := range map[string]string{
+		"": "Standard", "default": "Standard", "auto": "Standard", "flex": "Standard", "scale": "Standard",
+		"priority": "Fast", "ultrafast": "UltraFast",
+	} {
+		require.Equal(t, &note, usagePlatformNote(account, tier), "outbound service_tier=%q", tier)
+	}
+	require.Nil(t, usagePlatformNote(&Account{Platform: PlatformAnthropic}, "priority"))
+}
+
 func TestOpenAIGatewayServiceRecordUsage_ServiceTierDowngradedByUpstreamResponse(t *testing.T) {
 	usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
 	userRepo := &openAIRecordUsageUserRepoStub{}
@@ -3067,6 +3080,7 @@ func TestOpenAIGatewayServiceRecordUsage_ServiceTierDowngradedByUpstreamResponse
 	require.NotNil(t, usageRepo.lastLog)
 	require.NotNil(t, usageRepo.lastLog.ServiceTier)
 	require.Equal(t, "default", *usageRepo.lastLog.ServiceTier, "usage log must record the tier actually billed")
+	require.Equal(t, new("Fast"), usageRepo.lastLog.PlatformNote, "platform note must record the priority tier sent upstream")
 
 	baseCost, calcErr := svc.billingService.CalculateCost("gpt-5.4", UsageTokens{InputTokens: 100, OutputTokens: 50}, 1.0)
 	require.NoError(t, calcErr)

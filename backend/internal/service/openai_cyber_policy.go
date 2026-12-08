@@ -21,12 +21,13 @@ var errOpenAICyberPolicyForwarded = errors.New("openai cyber_policy forwarded to
 
 // CyberPolicyMark 记录一次 cyber_policy 硬阻断的上游证据。
 type CyberPolicyMark struct {
-	Code           string // 固定 "cyber_policy"
-	Message        string // 上游 error.message
-	Body           string // 上游 response.failed / 400 原始 body（已截断；未脱敏，ops_error 落库由 sanitizeErrorBodyForStorage、风控日志由 redactContentModerationSecrets 统一脱敏）
-	UpstreamStatus int    // 上游 HTTP 状态（流式=200，非流式=400）
-	UpstreamInTok  int    // 上游已报 input tokens（如有）
-	UpstreamOutTok int    // 上游已报 output tokens（如有）
+	PlatformNote   *string // Snapshot from the outbound attempt that produced this rejection.
+	Code           string  // 固定 "cyber_policy"
+	Message        string  // 上游 error.message
+	Body           string  // 上游 response.failed / 400 原始 body（已截断；未脱敏，ops_error 落库由 sanitizeErrorBodyForStorage、风控日志由 redactContentModerationSecrets 统一脱敏）
+	UpstreamStatus int     // 上游 HTTP 状态（流式=200，非流式=400）
+	UpstreamInTok  int     // 上游已报 input tokens（如有）
+	UpstreamOutTok int     // 上游已报 output tokens（如有）
 }
 
 // MarkOpsCyberPolicy 记录 cyber 标记；首个写入生效，后续忽略（同一 turn 只记一次）。
@@ -42,6 +43,14 @@ func MarkOpsCyberPolicy(c *gin.Context, mark CyberPolicyMark) {
 	mark.Message = strings.TrimSpace(mark.Message)
 	mark.Body = strings.TrimSpace(mark.Body)
 	c.Set(opsCyberPolicyKey, &mark)
+}
+
+// Called on return so retries/fallbacks use their final outgoing body. Only parse
+// it for an actual rejection; the async recorder retains just the note.
+func captureCyberPlatformNote(c *gin.Context, account *Account, body *[]byte) {
+	if mark := GetOpsCyberPolicy(c); mark != nil && mark.PlatformNote == nil && account != nil && account.IsOpenAI() {
+		mark.PlatformNote = usagePlatformNote(account, optionalStringValue(extractOpenAIServiceTierFromBody(*body)))
+	}
 }
 
 // GetOpsCyberPolicy 返回 cyber 标记，未命中（或已被 Clear）返回 nil。

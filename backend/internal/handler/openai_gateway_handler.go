@@ -4908,6 +4908,7 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 		}
 		if forwardErrored && gwSvc != nil {
 			gwSvc.RecordCyberPolicyUsageLog(ctx, service.CyberPolicyUsageInput{
+				PlatformNote:       mark.PlatformNote,
 				APIKey:             apiKey,
 				Account:            account,
 				Subscription:       subscription,

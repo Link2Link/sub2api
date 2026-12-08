@@ -527,6 +527,7 @@ export default {
       account: '账户',
       group: '分组',
       requestId: '请求ID',
+      platformNote: '平台备注',
       upstreamRequestId: '上游ID',
       requestIdCopied: '请求ID已复制',
       upstreamRequestIdCopied: '上游ID已复制',

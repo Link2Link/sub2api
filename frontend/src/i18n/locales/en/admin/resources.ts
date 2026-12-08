@@ -530,6 +530,7 @@ export default {
       account: 'Account',
       group: 'Group',
       requestId: 'Request ID',
+      platformNote: 'Platform note',
       upstreamRequestId: 'Upstream ID',
       requestIdCopied: 'Request ID copied',
       upstreamRequestIdCopied: 'Upstream ID copied',

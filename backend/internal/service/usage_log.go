@@ -131,6 +131,8 @@ type UsageLog struct {
 	// ServiceTier records the billable request tier, e.g. OpenAI "priority" / "flex"
 	// or Anthropic "fast".
 	ServiceTier *string
+	// PlatformNote captures per-request platform metadata for administrators.
+	PlatformNote *string
 	// ReasoningEffort is the effective effort recorded for this request after
 	// group policy rewriting and model-family remapping (e.g. max -> xhigh).
 	// OpenAI: "low" / "medium" / "high" / "xhigh"; Claude: "low" / "medium" / "high" / "max".
@@ -217,6 +219,21 @@ type UsageLog struct {
 	Account      *Account
 	Group        *Group
 	Subscription *UserSubscription
+}
+
+// outboundTier is the tier from the final forwarded request, before billing adjustments.
+func usagePlatformNote(account *Account, outboundTier string) *string {
+	if account == nil || account.Platform != PlatformOpenAI {
+		return nil
+	}
+	note := "Standard"
+	switch outboundTier {
+	case OpenAIFastTierPriority:
+		note = "Fast"
+	case OpenAIFastTierUltrafast:
+		note = "UltraFast"
+	}
+	return &note
 }
 
 func (u *UsageLog) TotalTokens() int {

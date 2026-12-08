@@ -57,6 +57,10 @@
           <span class="text-sm text-gray-900 dark:text-white">{{ row.account?.name || '-' }}</span>
         </template>
 
+        <template #cell-platform_note="{ row }">
+          <span class="text-sm text-gray-700 dark:text-gray-300">{{ formatPlatformNote(row.platform_note, t) || '—' }}</span>
+        </template>
+
         <template #cell-model="{ row }">
           <div class="space-y-0.5 text-xs">
             <div v-if="row.model_mapping_chain && row.model_mapping_chain.includes('→')" class="space-y-0.5">
@@ -562,6 +566,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { formatPlatformNote } from '@/utils/usagePlatformNote'
 import { useAppStore } from '@/stores/app'
 import { formatDateTime, formatReasoningEffort, reasoningEffortValuesEqual } from '@/utils/format'
 import { getTooltipPosition } from '@/utils/floatingPanel'

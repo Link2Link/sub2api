@@ -33,6 +33,7 @@ const localizedMessages: Record<'en' | 'zh', Record<string, string>> = {
 }
 
 const messages: Record<string, string> = {
+  'admin.accounts.openai.serviceTierStandard': '普通',
   'usage.outputTps': 'Output TPS',
   'admin.usage.userDeletedBadge': 'Deleted',
   'usage.costDetails': 'Cost Breakdown',
@@ -103,6 +104,7 @@ const DataTableStub = {
   template: `
     <div>
       <div v-for="row in data" :key="row.request_id" :data-request-id="row.request_id">
+        <span data-testid="platform-note"><slot name="cell-platform_note" :row="row" /></span>
         <slot name="cell-model" :row="row" :value="row.model" />
         <slot name="cell-reasoning_effort" :row="row" :value="row.reasoning_effort" />
         <slot name="cell-billing_mode" :row="row" />
@@ -145,6 +147,17 @@ const baseImageRow = {
 }
 
 describe('admin UsageTable tooltip', () => {
+  it('shows the stored platform note independently of the billed service tier', () => {
+    const notes = [null, 'Standard', 'Fast', 'UltraFast', 'Provider-specific note']
+    const rows = notes.map((platform_note, id) => ({ ...baseImageRow, request_id: String(id), platform_note, service_tier: 'default' }))
+    const wrapper = mount(UsageTable, {
+      props: { data: rows, columns: [{ key: 'platform_note', label: '平台备注' }] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    expect(wrapper.findAll('[data-testid="platform-note"]').map(cell => cell.text())).toEqual(['—', '普通', 'Fast', 'UltraFast', 'Provider-specific note'])
+    wrapper.unmount()
+  })
+
   it('shows the two OpenAI cache-write buckets without Anthropic lifetime labels', async () => {
     const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', cache_creation_tokens: 2399, cache_creation_30m_tokens: 9, cache_creation_12h_tokens: 2390 }
     const wrapper = mount(UsageTable, {
