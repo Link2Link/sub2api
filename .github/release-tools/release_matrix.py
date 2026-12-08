@@ -27,7 +27,10 @@ def config(simple=False):
 def targets(simple=False):
     build = config()['builds'][0]
     result = []
+    include_macos = os.environ.get('ENABLE_MACOS', '').lower() == 'true'
     for goos, goarch in itertools.product(build['goos'], build['goarch']):
+        if goos == 'darwin' and not include_macos:
+            continue
         item = {'goos': goos, 'goarch': goarch}
         if any(all(item.get(k) == v for k, v in rule.items()) for rule in build.get('ignore', [])):
             continue
