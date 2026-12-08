@@ -26,14 +26,14 @@ func TestUsageLogRepositoryGetModelFrontierCostStats(t *testing.T) {
 		`WHERE created_at >= \$1 AND created_at < \$2\s+AND \(billing_mode = 'token'.*`+
 		`AND image_output_tokens = 0\s+AND COALESCE\(video_count, 0\) = 0.*GROUP BY 1, 2`).
 		WithArgs(start, end).
-		WillReturnRows(sqlmock.NewRows([]string{"model", "effort", "requests", "billed_requests", "billed_tokens", "actual_cost"}).
-			AddRow("gpt-5", "high", int64(12), int64(10), int64(3_000_000), 4.5).
-			AddRow("claude-opus-4-5", "", int64(3), int64(3), int64(100_000), 0.2))
+		WillReturnRows(sqlmock.NewRows([]string{"model", "effort", "requests", "billed_requests", "billed_tokens", "actual_cost", "group_ids"}).
+			AddRow("gpt-5", "high", int64(12), int64(10), int64(3_000_000), 4.5, "{1,2}").
+			AddRow("claude-opus-4-5", "", int64(3), int64(3), int64(100_000), 0.2, nil))
 
 	stats, err := repo.GetModelFrontierCostStats(context.Background(), start, end)
 	require.NoError(t, err)
 	require.Equal(t, []usagestats.ModelFrontierCostStat{
-		{ModelEffortKey: usagestats.ModelEffortKey{Model: "gpt-5", ReasoningEffort: "high"}, Requests: 12, BilledRequests: 10, BilledTokens: 3_000_000, ActualCost: 4.5},
+		{ModelEffortKey: usagestats.ModelEffortKey{Model: "gpt-5", ReasoningEffort: "high"}, Requests: 12, BilledRequests: 10, BilledTokens: 3_000_000, ActualCost: 4.5, GroupIDs: []int64{1, 2}},
 		{ModelEffortKey: usagestats.ModelEffortKey{Model: "claude-opus-4-5", ReasoningEffort: ""}, Requests: 3, BilledRequests: 3, BilledTokens: 100_000, ActualCost: 0.2},
 	}, stats)
 	require.NoError(t, mock.ExpectationsWereMet())

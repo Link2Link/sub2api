@@ -44,7 +44,8 @@ func (r *usageLogRepository) GetModelFrontierCostStats(ctx context.Context, star
 			COUNT(*) AS requests,
 			COUNT(*) FILTER (WHERE actual_cost > 0) AS billed_requests,
 			COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens) FILTER (WHERE actual_cost > 0), 0) AS billed_tokens,
-			COALESCE(SUM(actual_cost) FILTER (WHERE actual_cost > 0), 0) AS actual_cost
+			COALESCE(SUM(actual_cost) FILTER (WHERE actual_cost > 0), 0) AS actual_cost,
+			ARRAY_AGG(DISTINCT group_id) FILTER (WHERE group_id IS NOT NULL) AS group_ids
 		FROM usage_logs
 		WHERE created_at >= $1 AND created_at < $2
 			AND %s
@@ -73,6 +74,7 @@ func (r *usageLogRepository) GetModelFrontierCostStats(ctx context.Context, star
 			&row.BilledRequests,
 			&row.BilledTokens,
 			&row.ActualCost,
+			pq.Array(&row.GroupIDs),
 		); err != nil {
 			return nil, err
 		}

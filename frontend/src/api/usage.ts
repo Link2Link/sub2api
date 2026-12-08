@@ -388,6 +388,8 @@ export interface ModelFrontierPoint {
   actual_cost?: number
   /** 全站用户实际付费 / 计费 token（含缓存）× 1e6；样本不足时为 null */
   cost_per_million_tokens: number | null
+  /** 当前用户可用分组的标准用量折后报价，按金额升序排列 */
+  group_costs?: { group_id: number; group_name: string; rate_multiplier: number; cost_per_million_tokens: number }[]
   tps_sample_count: number
   /** 最近 N 次有效请求的端到端输出 TPS 均值；样本不足时为 null */
   avg_output_tps: number | null
@@ -424,6 +426,7 @@ export interface ModelFrontierResponse {
   end_time: string
   generated_at: string
   recent_sample_limit: number
+  cost_mix_percent: { input: number; output: number; cache_read: number; cache_write: number }
   min_requests: number
   min_tps_samples: number
   source: ModelFrontierSourceStatus
@@ -433,7 +436,7 @@ export interface ModelFrontierResponse {
 }
 
 /**
- * 全站模型评测（与当前用户无关）：成本/速度 vs Artificial Analysis 智能指数。
+ * 模型评测：用户分组折后报价、全站速度与 Artificial Analysis 智能指数。
  */
 export async function getModelFrontier(
   window: ModelFrontierWindow = '7d',

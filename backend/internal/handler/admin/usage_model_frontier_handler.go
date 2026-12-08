@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -28,7 +29,13 @@ func (h *UsageHandler) ModelFrontier(c *gin.Context) {
 	if !h.modelFrontierAvailable(c) {
 		return
 	}
-	resp, err := h.modelFrontier.GetFrontier(c.Request.Context(), c.Query("window"), true)
+	subject, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "Authentication required")
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	resp, err := h.modelFrontier.GetUserFrontier(c.Request.Context(), c.Query("window"), true, subject.UserID, h.apiKeyService)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

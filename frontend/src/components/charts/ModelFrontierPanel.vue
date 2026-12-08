@@ -60,7 +60,7 @@
       <ModelFrontierChart
         axis="cost"
         :title="t('usage.modelFrontier.costTitle')"
-        :subtitle="t('usage.modelFrontier.costSubtitle')"
+        :subtitle="data?.cost_mix_percent ? t('usage.modelFrontier.costSubtitle', data.cost_mix_percent) : ''"
         :points="points"
         :loading="loading"
         :empty-text="emptyText('cost')"

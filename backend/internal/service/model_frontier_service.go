@@ -25,10 +25,10 @@ import (
 
 // 模型评测（成本/速度 vs 智能）：
 //   - 智能分来自 Artificial Analysis Intelligence Index（管理员配置 AA API Key，服务端每 24h 拉取一次免费接口并落库）；
-//   - 成本 = 全站用户实际付费 actual_cost / 计费 token 总量（含缓存读写）× 1e6；
+//   - 成本坐标按统一 token 配比和模型标准价计算，窗口实付均价保留作参考；
 //   - 速度 = 全站最近 50 次有效请求的端到端输出 TPS 均值；
 //   - 统计维度为 (请求模型, 实际转发推理强度)，与 AA 的推理档位变体逐一匹配。
-// 结果与用户无关，管理端和用户端共享同一份按窗口缓存的快照；用户端隐藏请求量、费用总额等经营数据。
+// 缓存仅存全站样本；当前用户的分组报价在读取快照副本后计算。用户端隐藏请求量和费用总额。
 
 const (
 	SettingKeyArtificialAnalysisConfig   = "artificial_analysis_config"
@@ -102,14 +102,17 @@ type ModelFrontierSourceStatus struct {
 // ModelFrontierPoint 是图上的一个点：一个 AA 变体 × 一个推理强度。
 // 多个请求模型名（如带日期/不带日期的别名）命中同一 AA 变体且推理强度相同时合并。
 type ModelFrontierPoint struct {
-	Key             string   `json:"key"`
-	Model           string   `json:"model"`
-	Models          []string `json:"models,omitempty"`
-	ReasoningEffort string   `json:"reasoning_effort"`
-	Requests        int64    `json:"requests,omitempty"`      // 仅管理端
-	BilledTokens    int64    `json:"billed_tokens,omitempty"` // 仅管理端
-	ActualCost      float64  `json:"actual_cost,omitempty"`   // 仅管理端
-	CostPerMillion  *float64 `json:"cost_per_million_tokens"`
+	Key             string              `json:"key"`
+	Model           string              `json:"model"`
+	Models          []string            `json:"models,omitempty"`
+	ReasoningEffort string              `json:"reasoning_effort"`
+	Requests        int64               `json:"requests,omitempty"`      // 仅管理端
+	BilledTokens    int64               `json:"billed_tokens,omitempty"` // 仅管理端
+	ActualCost      float64             `json:"actual_cost,omitempty"`   // 仅管理端
+	CostPerMillion  *float64            `json:"cost_per_million_tokens"` // observed user-paid cost
+	GroupCosts      []frontierGroupCost `json:"group_costs,omitempty"`
+	seenGroups      map[int64]bool
+	costEligible    bool
 	TPSSampleCount  int64    `json:"tps_sample_count"`
 	AvgOutputTPS    *float64 `json:"avg_output_tps"`
 	Intelligence    float64  `json:"intelligence_index"`
@@ -136,6 +139,7 @@ type ModelFrontierResponse struct {
 	EndTime           time.Time                 `json:"end_time"`
 	GeneratedAt       time.Time                 `json:"generated_at"`
 	RecentSampleLimit int                       `json:"recent_sample_limit"`
+	CostMix           frontierCostMix           `json:"cost_mix_percent"`
 	MinRequests       int                       `json:"min_requests"`
 	MinTPSSamples     int                       `json:"min_tps_samples"`
 	Source            ModelFrontierSourceStatus `json:"source"`
@@ -181,6 +185,8 @@ type cachedModelFrontier struct {
 type ModelFrontierService struct {
 	settingRepo SettingRepository
 	statsRepo   ModelFrontierStatsRepository
+	billing     *BillingService
+	resolver    *ModelPricingResolver
 	httpClient  *http.Client
 	baseURL     string
 	now         func() time.Time
@@ -212,7 +218,7 @@ func NewModelFrontierService(settingRepo SettingRepository, usageRepo UsageLogRe
 }
 
 // ProvideModelFrontierService 供 wire 使用：AA 请求复用 update.proxy_url 代理配置（与定价远程拉取一致）。
-func ProvideModelFrontierService(settingRepo SettingRepository, usageRepo UsageLogRepository, cfg *config.Config) *ModelFrontierService {
+func ProvideModelFrontierService(settingRepo SettingRepository, usageRepo UsageLogRepository, billing *BillingService, resolver *ModelPricingResolver, cfg *config.Config) *ModelFrontierService {
 	proxyURL := ""
 	allowDirect := false
 	if cfg != nil {
@@ -228,7 +234,9 @@ func ProvideModelFrontierService(settingRepo SettingRepository, usageRepo UsageL
 			client = nil
 		}
 	}
-	return NewModelFrontierService(settingRepo, usageRepo, client)
+	s := NewModelFrontierService(settingRepo, usageRepo, client)
+	s.billing, s.resolver = billing, resolver
+	return s
 }
 
 type failingRoundTripper struct{ err error }
@@ -688,6 +696,7 @@ func (s *ModelFrontierService) buildFrontier(ctx context.Context, window string)
 		GeneratedAt:       now,
 		RecentSampleLimit: ModelFrontierRecentSamples,
 		MinRequests:       ModelFrontierMinRequests,
+		CostMix:           standardFrontierMix(),
 		MinTPSSamples:     ModelFrontierMinTPSSamples,
 		Source:            s.sourceStatus(cfg, catalog),
 		Points:            []ModelFrontierPoint{},
@@ -729,6 +738,7 @@ func (s *ModelFrontierService) buildFrontier(ctx context.Context, window string)
 		}
 	}
 
+	groupsByModel := make(map[string]map[int64]bool)
 	accs := make(map[string]*frontierPointAccumulator)
 	order := make([]string, 0)
 	for _, item := range matched {
@@ -757,6 +767,13 @@ func (s *ModelFrontierService) buildFrontier(ctx context.Context, window string)
 			accs[key] = acc
 			order = append(order, key)
 		}
+		model := item.stat.Model
+		if groupsByModel[model] == nil {
+			groupsByModel[model] = make(map[int64]bool)
+		}
+		for _, gid := range item.stat.GroupIDs {
+			groupsByModel[model][gid] = true
+		}
 		acc.point.Requests += item.stat.Requests
 		acc.modelWeights[item.stat.Model] += item.stat.Requests
 		acc.billedRequests += item.stat.BilledRequests
@@ -773,6 +790,7 @@ func (s *ModelFrontierService) buildFrontier(ctx context.Context, window string)
 		acc := accs[key]
 		p := acc.point
 		p.Model, p.Models = primaryFrontierModel(acc.modelWeights)
+		p.seenGroups = groupsByModel[p.Model]
 		if acc.billedRequests >= ModelFrontierMinRequests && p.BilledTokens > 0 {
 			v := p.ActualCost / float64(p.BilledTokens) * 1e6
 			p.CostPerMillion = &v
@@ -781,7 +799,8 @@ func (s *ModelFrontierService) buildFrontier(ctx context.Context, window string)
 			v := acc.tpsWeighted / float64(p.TPSSampleCount)
 			p.AvgOutputTPS = &v
 		}
-		if p.CostPerMillion == nil && p.AvgOutputTPS == nil {
+		p.costEligible = p.Requests >= ModelFrontierMinRequests
+		if !p.costEligible && p.AvgOutputTPS == nil {
 			continue
 		}
 		resp.Points = append(resp.Points, p)

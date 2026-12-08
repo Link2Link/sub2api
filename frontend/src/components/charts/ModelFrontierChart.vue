@@ -13,6 +13,13 @@
       </span>
     </div>
 
+    <label v-if="axis === 'cost' && groups.length" class="mb-3 flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
+      {{ t('usage.modelFrontier.costGroup') }}
+      <select v-model.number="selectedGroup" class="input w-auto py-1 text-xs" data-testid="model-frontier-group">
+        <option :value="0">{{ t('usage.modelFrontier.lowestGroupCost') }}</option>
+        <option v-for="[id, name] in groups" :key="id" :value="id">{{ name }}</option>
+      </select>
+    </label>
     <div v-if="loading" class="flex h-96 items-center justify-center">
       <LoadingSpinner />
     </div>
@@ -47,7 +54,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   Chart as ChartJS,
@@ -97,9 +104,24 @@ const MAX_LABELS_ALL_POINTS = 12
 
 const isDark = () => typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
 
+const selectedGroup = ref(0)
+const groups = computed(() => {
+  const choices = new Map<number, string>()
+  for (const p of props.points) {
+    for (const q of p.group_costs ?? []) choices.set(q.group_id, q.group_name)
+  }
+  return [...choices].sort((a, b) => a[1].localeCompare(b[1]) || a[0] - b[0])
+})
+watch(groups, (options) => {
+  if (selectedGroup.value && !options.some(([id]) => id === selectedGroup.value)) selectedGroup.value = 0
+})
+const quoteOf = (p: ModelFrontierPoint) => selectedGroup.value
+  ? p.group_costs?.find(q => q.group_id === selectedGroup.value)
+  : p.group_costs?.[0]
+
 const xOf = (p: ModelFrontierPoint): number | null => {
-  const v = props.axis === 'cost' ? p.cost_per_million_tokens : p.avg_output_tps
-  return v != null && Number.isFinite(v) && v > 0 ? v : null
+  const v = props.axis === 'cost' ? quoteOf(p)?.cost_per_million_tokens : p.avg_output_tps
+  return v != null && Number.isFinite(v) && (props.axis === 'cost' ? v >= 0 : v > 0) ? v : null
 }
 
 const plotted = computed(() => props.points.filter((p) => xOf(p) !== null && Number.isFinite(p.intelligence_index)))
@@ -155,7 +177,7 @@ const formatCost = (v: number) => {
   if (v >= 100) return `$${v.toFixed(0)}`
   if (v >= 10) return `$${v.toFixed(1)}`
   if (v >= 1) return `$${v.toFixed(2)}`
-  return `$${Number(v.toPrecision(2))}`
+  return `$${Number(v.toPrecision(4))}`
 }
 const chartData = computed(() => {
   const isFrontier = (p: ModelFrontierPoint) => frontierKeys.value.has(p.key)
@@ -207,6 +229,10 @@ const tooltipLines = (p: ModelFrontierPoint): string[] => {
       ? `${t('usage.modelFrontier.intelligence')}: ${p.intelligence_index.toFixed(1)} (${t('usage.modelFrontier.manualScore')})`
       : `${t('usage.modelFrontier.intelligence')}: ${p.intelligence_index.toFixed(1)} · ${p.aa_name ?? ''}`
   )
+  const q = quoteOf(p)
+  if (q) {
+    lines.push(`${t('usage.modelFrontier.standardCostPerMillion')}: ${formatCost(q.cost_per_million_tokens)} · ${q.group_name} (${q.rate_multiplier}×)`)
+  }
   if (p.cost_per_million_tokens != null) {
     lines.push(`${t('usage.modelFrontier.costPerMillion')}: ${formatCost(p.cost_per_million_tokens)}`)
   }
@@ -260,11 +286,11 @@ const chartOptions = computed(() => {
     scales: {
       x: isCost
         ? {
-            type: 'logarithmic' as const,
+            type: minX === 0 ? 'linear' as const : 'logarithmic' as const,
             min: minX / 1.8,
-            max: maxX * 1.8,
+            max: maxX > 0 ? maxX * 1.8 : 1,
             grid: { color: gridColor },
-            title: { display: true, text: t('usage.modelFrontier.costAxis'), color: tickColor, font: { size: 11 } },
+            title: { display: true, text: t(minX === 0 ? 'usage.modelFrontier.costAxisLinear' : 'usage.modelFrontier.costAxis'), color: tickColor, font: { size: 11 } },
             ticks: {
               color: tickColor,
               font: { size: 10 },
@@ -272,6 +298,7 @@ const chartOptions = computed(() => {
               maxRotation: 0,
               callback: (value: number | string) => {
                 const v = Number(value)
+                if (minX === 0) return formatCost(v)
                 if (!Number.isFinite(v) || v <= 0) return ''
                 const mantissa = Number((v / Math.pow(10, Math.floor(Math.log10(v)))).toFixed(6))
                 return [1, 2, 5].includes(mantissa) ? `$${Number(v.toPrecision(2))}` : ''

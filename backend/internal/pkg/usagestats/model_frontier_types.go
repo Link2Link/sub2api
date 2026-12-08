@@ -21,6 +21,7 @@ type ModelFrontierCostStat struct {
 	BilledRequests int64   `json:"billed_requests"`
 	BilledTokens   int64   `json:"billed_tokens"`
 	ActualCost     float64 `json:"actual_cost"`
+	GroupIDs       []int64 `json:"-"`
 }
 
 // ModelFrontierTPSStat is the average end-to-end output TPS over the most recent

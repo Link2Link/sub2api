@@ -48,11 +48,13 @@ const point = (overrides: Partial<ModelFrontierPoint>): ModelFrontierPoint => ({
   ...overrides
 })
 
+const quote = (cost: number, group = 1) => ({ group_id: group, group_name: `Group ${group}`, rate_multiplier: 0.1, cost_per_million_tokens: cost })
+
 const points: ModelFrontierPoint[] = [
-  point({ key: 'cheap', model: 'cheap-model', cost_per_million_tokens: 0.3, avg_output_tps: 200, tps_sample_count: 50, intelligence_index: 40 }),
-  point({ key: 'smart', model: 'smart-model', reasoning_effort: 'high', cost_per_million_tokens: 6, avg_output_tps: 40, tps_sample_count: 50, intelligence_index: 70 }),
-  point({ key: 'bad', model: 'bad-model', cost_per_million_tokens: 8, avg_output_tps: 30, tps_sample_count: 50, intelligence_index: 45 }),
-  point({ key: 'speed-only', model: 'speed-only', avg_output_tps: 120, tps_sample_count: 9, intelligence_index: 60 })
+  point({ key: 'cheap', model: 'cheap-model', group_costs: [quote(0.3), quote(1.2, 2)], cost_per_million_tokens: 9, avg_output_tps: 200, tps_sample_count: 50, intelligence_index: 40 }),
+  point({ key: 'smart', model: 'smart-model', reasoning_effort: 'high', group_costs: [quote(6)], cost_per_million_tokens: 3, avg_output_tps: 40, tps_sample_count: 50, intelligence_index: 70 }),
+  point({ key: 'bad', model: 'bad-model', group_costs: [quote(8)], cost_per_million_tokens: 0.01, avg_output_tps: 30, tps_sample_count: 50, intelligence_index: 45 }),
+  point({ key: 'speed-only', model: 'speed-only', cost_per_million_tokens: 0.001, avg_output_tps: 120, tps_sample_count: 9, intelligence_index: 60 })
 ]
 
 const response = (overrides: Partial<ModelFrontierResponse> = {}): ModelFrontierResponse => ({
@@ -61,6 +63,7 @@ const response = (overrides: Partial<ModelFrontierResponse> = {}): ModelFrontier
   end_time: '2026-12-06T00:00:00Z',
   generated_at: '2026-12-06T00:00:00Z',
   recent_sample_limit: 50,
+  cost_mix_percent: { input: 30, output: 10, cache_read: 55, cache_write: 5 },
   min_requests: 5,
   min_tps_samples: 5,
   source: { provider: 'artificial_analysis', configured: true, model_count: 300, attribution_url: 'https://artificialanalysis.ai/', intelligence_index_version: '5' },
@@ -79,6 +82,14 @@ describe('ModelFrontierChart', () => {
       { x: 6, y: 70 }
     ])
     expect(wrapper.get('[data-testid="model-frontier-list"]').text()).toContain('cheap-model → smart-model (high)')
+  })
+
+  it('replots the cost frontier for the selected user group', async () => {
+    const wrapper = mount(ModelFrontierChart, { props: { axis: 'cost', title: 'Cost', points } })
+    await wrapper.get('select').setValue('2')
+    const data = JSON.parse(wrapper.get('.scatter-data').text())
+    expect(data.datasets[0].data).toEqual([{ x: 1.2, y: 40 }])
+    expect(data.datasets[1].data).toEqual(data.datasets[0].data)
   })
 
   it('uses higher-is-better speed frontier', () => {
