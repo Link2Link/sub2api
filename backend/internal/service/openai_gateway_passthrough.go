@@ -571,12 +571,24 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 				return nil, err
 			}
 			targetURL = buildOpenAIResponsesURLForPlatform(account.Platform, validatedURL)
+		} else if account.IsMultiProtocolAPIKey() {
+			// 多协议网关缺 base 时必须显式失败：targetURL 初值即官方域名，
+			// 回落它会把第三方 key 明文发到 api.openai.com。
+			return nil, fmt.Errorf("account %d has no openai responses base url", account.ID)
 		}
 	}
 	targetURL = appendOpenAIResponsesRequestPathSuffix(targetURL, openAIResponsesRequestPathSuffix(c))
 
-	// DeepSeek / Kimi 原生 Responses 端点为无状态实现（见 normalizeDeepSeekResponsesRequestBody）。
-	body = normalizeDeepSeekResponsesRequestBody(account, body)
+	// DeepSeek / Kimi / Ollama Cloud 原生 Responses 端点为无状态实现
+	// （见 normalizeDeepSeekResponsesRequestBody）；conversation 显式 400。
+	body, normalizeErr := normalizeDeepSeekResponsesRequestBody(account, body)
+	if normalizeErr != nil {
+		var statelessErr *openAIResponsesStatelessFieldError
+		if errors.As(normalizeErr, &statelessErr) {
+			respondOpenAIStatelessFieldError(c, statelessErr)
+		}
+		return nil, normalizeErr
+	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
@@ -2679,7 +2691,18 @@ func (s *OpenAIGatewayService) handleNonStreamingResponsePassthrough(
 	// The ChatGPT OAuth upstream may omit Content-Type while still sending SSE,
 	// so OAuth accounts also fall back to the body framing (same rule as
 	// handleNonStreamingResponse).
-	if isEventStreamResponse(resp.Header) || (account != nil && account.Type == AccountTypeOAuth && bodyHasSSEFraming(body)) {
+	bodyLooksLikeSSE := bodyHasSSEFraming(body)
+	if isEventStreamResponse(resp.Header) {
+		// A complete JSON document can arrive with text/event-stream; keep the
+		// JSON path when the body carries usage so the request is not recorded
+		// with zero usage through the SSE bridge (#9267).
+		if bodyLooksLikeSSE {
+			return s.handlePassthroughSSEToJSON(resp, c, account, body, originalModel, mappedModel)
+		}
+		if _, usageOK := extractOpenAIUsageFromJSONBytes(body); !usageOK {
+			return s.handlePassthroughSSEToJSON(resp, c, account, body, originalModel, mappedModel)
+		}
+	} else if account != nil && account.Type == AccountTypeOAuth && bodyLooksLikeSSE {
 		return s.handlePassthroughSSEToJSON(resp, c, account, body, originalModel, mappedModel)
 	}
 
@@ -2702,6 +2725,14 @@ func (s *OpenAIGatewayService) handleNonStreamingResponsePassthrough(
 	contentType := resp.Header.Get("Content-Type")
 	if contentType == "" {
 		contentType = "application/json"
+	}
+	// The body was accepted as JSON above, so a text/event-stream declaration
+	// on the upstream response would make clients parse the JSON as SSE.
+	// Set the header explicitly: c.Data keeps an existing Content-Type that
+	// writeOpenAIPassthroughResponseHeaders copied from the upstream.
+	if isEventStreamResponse(resp.Header) {
+		contentType = "application/json"
+		c.Writer.Header().Set("Content-Type", contentType)
 	}
 	if originalModel != "" && mappedModel != "" && originalModel != mappedModel {
 		body = s.replaceModelInResponseBody(body, mappedModel, originalModel)

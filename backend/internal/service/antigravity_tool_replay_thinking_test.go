@@ -84,6 +84,7 @@ data: {"type":"message_stop"}
 	svc := &GatewayService{cfg: &config.Config{}, httpUpstream: up}
 	account := newAntigravityCompatAccount(AccountTypeAPIKey)
 	account.Credentials["api_key"] = "test-key"
+	account.Credentials["base_url"] = "https://antigravity.example.test"
 	c, rec := newAntigravityCompatContext(http.MethodPost, "/v1/chat/completions", body)
 	_, err := svc.ForwardAsChatCompletions(c.Request.Context(), c, account, body, nil)
 	require.NoError(t, err)
