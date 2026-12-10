@@ -191,4 +191,104 @@ func TestUpstreamBillingProbeAccountUsageFetchesPoolSubscriptionWindows(t *testi
 	require.Equal(t, 64.0, pool.SevenDay.Utilization)
 	require.NotNil(t, pool.SevenDaySonnet)
 	require.Equal(t, 18.0, pool.SevenDaySonnet.Utilization)
+	require.Nil(t, pool.UnavailableUntil)
+}
+
+func TestUpstreamBillingProbeAccountUsageCapturesPoolUnavailableUntil(t *testing.T) {
+	fixedNow := time.Date(2026, time.July, 13, 14, 0, 0, 0, time.UTC)
+	account := &Account{
+		ID:          92,
+		Name:        "pool-paused",
+		Platform:    PlatformAnthropic,
+		Type:        AccountTypeAPIKey,
+		Status:      StatusActive,
+		Concurrency: 2,
+		Credentials: map[string]any{
+			"api_key":  "sk-vps2-user-key",
+			"base_url": "https://vps2.example/v1",
+		},
+		Extra: map[string]any{
+			UpstreamBillingProbeEnabledExtraKey: true,
+			UpstreamBillingProbeExtraKey: map[string]any{
+				"status": UpstreamBillingProbeStatusOK,
+				"data": map[string]any{
+					"object":                    "sub2api.key_billing",
+					"schema_version":            1,
+					"billing_scope":             "token",
+					"group_id":                  12,
+					"group_rate_multiplier":     1.0,
+					"resolved_rate_multiplier":  1.0,
+					"peak_rate_enabled":         false,
+					"effective_rate_multiplier": 1.0,
+					"observed_at":               "2026-07-13T13:00:00Z",
+				},
+				"last_attempt_at": "2026-07-13T13:00:00Z",
+				"next_probe_at":   "2026-07-13T13:30:00Z",
+			},
+		},
+	}
+
+	repo := &upstreamBillingProbeAccountRepo{accounts: map[int64]*Account{account.ID: account}}
+	settingRepo := &upstreamBillingProbeSettingRepo{}
+	upstream := &httpUpstreamRecorder{responses: []*http.Response{
+		{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"mode":"unrestricted","balance":100,"unit":"USD"}`)),
+		},
+		{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body: io.NopCloser(strings.NewReader(`{
+				"code": 0,
+				"data": {
+					"items": [
+						{
+							"id": 601,
+							"name": "paused-pool",
+							"platform": "anthropic",
+							"type": "oauth",
+							"status": "active",
+							"schedulable": true,
+							"rate_limit_reset_at": "2026-07-13T13:00:00Z",
+							"overload_until": "2026-07-13T15:00:00Z",
+							"temp_unschedulable_until": "2026-07-13T20:00:00Z"
+						}
+					],
+					"total": 1
+				}
+			}`)),
+		},
+		{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body: io.NopCloser(strings.NewReader(`{
+				"code": 0,
+				"data": {
+					"usage": {
+						"601": {
+							"seven_day": {"utilization": 98.0, "resets_at": "2026-07-13T20:00:00Z"}
+						}
+					},
+					"errors": {}
+				}
+			}`)),
+		},
+	}}
+
+	svc := newUpstreamBillingProbeTestService(repo, upstream, settingRepo)
+	svc.SetEncryptor(upstreamSiteTestEncryptor{})
+	svc.now = func() time.Time { return fixedNow }
+
+	_, err := svc.UpsertUpstreamSite(context.Background(), UpstreamSub2APISiteUpsertInput{
+		BaseURL:     "https://vps2.example",
+		AdminAPIKey: "adm_sc_readonly_key",
+	})
+	require.NoError(t, err)
+
+	snapshot, err := svc.ProbeAccountUsage(context.Background(), account.ID)
+	require.NoError(t, err)
+	require.Len(t, snapshot.Usage.PoolAccounts, 1)
+	require.NotNil(t, snapshot.Usage.PoolAccounts[0].UnavailableUntil)
+	require.Equal(t, time.Date(2026, time.July, 13, 20, 0, 0, 0, time.UTC), *snapshot.Usage.PoolAccounts[0].UnavailableUntil)
 }

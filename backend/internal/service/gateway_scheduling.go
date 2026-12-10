@@ -1796,22 +1796,19 @@ func filterByMinLoadRate(accounts []accountWithLoad) []accountWithLoad {
 
 // accountSoonestResetWindowEnd 返回账号用于「最早重置优先」调度的窗口重置时间。
 // 若账号存在尚未过期的 7d 窗口重置时间，优先返回 7d 重置时间（按 7d 窗口比较）；
-// 否则回退到尚未过期的 5h 会话窗口重置时间（SessionWindowEnd）。
+// 否则回退到尚未过期的 5h 会话窗口重置时间（SessionWindowEnd 或上游 Sub2API 5h 窗口）。
 func accountSoonestResetWindowEnd(account *Account, now time.Time) (time.Time, bool) {
 	if account == nil {
 		return time.Time{}, false
 	}
-	if len(account.Extra) > 0 {
-		// 优先读取 7d 窗口重置时间：Anthropic（passive_usage_7d_reset）与 OpenAI Codex（codex_7d_reset_*）。
-		if end := parseSchedulingResetAt(account.Extra["passive_usage_7d_reset"]); end != nil && now.Before(*end) {
-			return *end, true
-		}
-		if end, ok := openAICodexWindowResetAt(account.Extra, "7d"); ok && now.Before(end) {
-			return end, true
-		}
+	if end, ok := accountSevenDayResetWindowEnd(account, now); ok {
+		return end, true
 	}
 	if end := account.SessionWindowEnd; end != nil && now.Before(*end) {
 		return *end, true
+	}
+	if end, ok := upstreamBillingProbeResetWindowEnd(account, "5h", now); ok {
+		return end, true
 	}
 	return time.Time{}, false
 }
@@ -1886,6 +1883,9 @@ func accountSevenDayResetWindowEnd(account *Account, now time.Time) (time.Time, 
 		return *end, true
 	}
 	if end, ok := openAICodexWindowResetAt(account.Extra, "7d"); ok && now.Before(end) {
+		return end, true
+	}
+	if end, ok := upstreamBillingProbeResetWindowEnd(account, "7d", now); ok {
 		return end, true
 	}
 	return time.Time{}, false

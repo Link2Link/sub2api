@@ -194,3 +194,91 @@ func TestOpenAISchedulerResetScorePrefers7dOver5hAndMatchesSnapshot(t *testing.T
 		require.InDelta(t, scores[account.ID], snapshots[account.ID].BaseScore, 1e-6)
 	}
 }
+
+func TestOpenAISchedulerResetScore_SupportsUpstreamSub2APIPoolWindows(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	upstream7d := now.Add(14 * time.Hour)
+	local7d := now.Add(5 * 24 * time.Hour)
+	upstream5h := now.Add(40 * time.Minute)
+	local5h := now.Add(4 * time.Hour)
+
+	upstreamAcc := &Account{
+		ID:       101,
+		Platform: PlatformOpenAI,
+		Type:     AccountTypeAPIKey,
+		Extra: map[string]any{
+			UpstreamBillingProbeExtraKey: map[string]any{
+				"status": UpstreamBillingProbeStatusOK,
+				"usage": map[string]any{
+					"pool_accounts": []any{
+						map[string]any{
+							"account_id":  1,
+							"status":      "active",
+							"schedulable": true,
+							"five_hour": map[string]any{
+								"utilization": 25.0,
+								"resets_at":   upstream5h.Format(time.RFC3339),
+							},
+							"seven_day": map[string]any{
+								"utilization": 50.0,
+								"resets_at":   upstream7d.Format(time.RFC3339),
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	localAcc := &Account{
+		ID:       102,
+		Platform: PlatformOpenAI,
+		Type:     AccountTypeOAuth,
+		Extra: map[string]any{
+			"codex_5h_reset_at": local5h.Format(time.RFC3339),
+			"codex_7d_reset_at": local7d.Format(time.RFC3339),
+		},
+	}
+
+	end7d, ok := openAISchedulingSevenDayResetWindowEnd(upstreamAcc, now)
+	require.True(t, ok)
+	require.True(t, end7d.Equal(upstream7d))
+
+	scheduler := openAIResetTestScheduler(2.0)
+	accounts := []*Account{localAcc, upstreamAcc}
+	plan := scheduler.buildOpenAIAccountLoadPlan(context.Background(), OpenAIAccountScheduleRequest{}, accounts, nil)
+	scores := openAIPlanScores(plan)
+	require.Greater(t, scores[101], scores[102], "上游 7d 重置更早的 OpenAI apikey 账号应获得更高的 reset 分数")
+
+	snapshots := buildOpenAIAccountSchedulerScoreSnapshot(accounts, nil, scheduler.service.openAIWSSchedulerWeights(), false, floatPtr(defaultOpenAIOAuthSchedulingRateMultiplier))
+	for _, account := range accounts {
+		require.InDelta(t, scores[account.ID], snapshots[account.ID].BaseScore, 1e-6)
+	}
+
+	// 无 7d 时回退到 5h 比较
+	upstream5hOnly := &Account{
+		ID:       103,
+		Platform: PlatformOpenAI,
+		Type:     AccountTypeAPIKey,
+		Extra: map[string]any{
+			UpstreamBillingProbeExtraKey: map[string]any{
+				"status": UpstreamBillingProbeStatusOK,
+				"usage": map[string]any{
+					"pool_accounts": []any{
+						map[string]any{
+							"account_id":  1,
+							"status":      "active",
+							"schedulable": true,
+							"five_hour": map[string]any{
+								"utilization": 15.0,
+								"resets_at":   upstream5h.Format(time.RFC3339),
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	end5h, ok := openAISchedulingResetWindowEnd(upstream5hOnly, now)
+	require.True(t, ok)
+	require.True(t, end5h.Equal(upstream5h))
+}

@@ -1652,6 +1652,72 @@ func TestOpenAISelectAccountWithLoadAwareness_PreferSoonest7dReset(t *testing.T)
 	}
 }
 
+func TestOpenAISelectAccountWithLoadAwareness_PreferSoonest7dResetIncludesUpstreamSub2API(t *testing.T) {
+	groupID := int64(1)
+	now := time.Now().Truncate(time.Second)
+	repo := stubOpenAIAccountRepo{
+		accounts: []Account{
+			{
+				ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true, Concurrency: 5, Priority: 2,
+				Extra: map[string]any{
+					"codex_5h_reset_at": now.Add(2 * time.Hour).Format(time.RFC3339),
+					"codex_7d_reset_at": now.Add(6 * 24 * time.Hour).Format(time.RFC3339),
+				},
+			},
+			{
+				ID: 2, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Concurrency: 5, Priority: 2,
+				Extra: map[string]any{
+					UpstreamBillingProbeExtraKey: map[string]any{
+						"status": UpstreamBillingProbeStatusOK,
+						"usage": map[string]any{
+							"pool_accounts": []any{
+								map[string]any{
+									"account_id":  1,
+									"status":      "active",
+									"schedulable": true,
+									"five_hour": map[string]any{
+										"utilization": 20.0,
+										"resets_at":   now.Add(100 * time.Minute).Format(time.RFC3339),
+									},
+									"seven_day": map[string]any{
+										"utilization": 48.0,
+										"resets_at":   now.Add(16 * time.Hour).Format(time.RFC3339),
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	concurrencyCache := stubConcurrencyCache{
+		loadMap: map[int64]*AccountLoadInfo{
+			1: {AccountID: 1, LoadRate: 0},
+			2: {AccountID: 2, LoadRate: 50},
+		},
+	}
+
+	cfg := &config.Config{}
+	cfg.Gateway.Scheduling.LoadBatchEnabled = true
+	cfg.Gateway.Scheduling.PreferSoonestReset = true
+
+	svc := &OpenAIGatewayService{
+		cfg:                cfg,
+		accountRepo:        repo,
+		cache:              &stubGatewayCache{},
+		concurrencyService: NewConcurrencyService(concurrencyCache),
+	}
+
+	selection, err := svc.SelectAccountWithLoadAwareness(context.Background(), &groupID, "", "gpt-4", nil)
+	if err != nil {
+		t.Fatalf("SelectAccountWithLoadAwareness error: %v", err)
+	}
+	if selection == nil || selection.Account == nil || selection.Account.ID != 2 {
+		t.Fatalf("expected account 2 (upstream sub2api soonest 7d reset), got %v", selection)
+	}
+}
+
 func TestOpenAIStreamingTimeout(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	cfg := &config.Config{

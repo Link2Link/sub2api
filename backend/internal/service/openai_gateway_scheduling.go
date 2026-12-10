@@ -1450,11 +1450,24 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 					priorityUses7d[item.account.Priority] = true
 				}
 			}
-			resetEnd := func(acc *Account) (time.Time, bool) {
-				if priorityUses7d[acc.Priority] {
-					return accountSevenDayResetWindowEnd(acc, now)
+			resetEnds := make(map[int64]time.Time, len(available))
+			for _, item := range available {
+				var (
+					end time.Time
+					ok  bool
+				)
+				if priorityUses7d[item.account.Priority] {
+					end, ok = accountSevenDayResetWindowEnd(item.account, now)
+				} else {
+					end, ok = openAISchedulingResetWindowEnd(item.account, now)
 				}
-				return openAISchedulingResetWindowEnd(acc, now)
+				if ok {
+					resetEnds[item.account.ID] = end
+				}
+			}
+			resetEnd := func(acc *Account) (time.Time, bool) {
+				end, ok := resetEnds[acc.ID]
+				return end, ok
 			}
 			sort.SliceStable(available, func(i, j int) bool {
 				a, b := available[i], available[j]

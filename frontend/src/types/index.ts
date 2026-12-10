@@ -1152,6 +1152,7 @@ export interface UpstreamSub2APIPoolAccountUsage {
   type?: string
   status?: string
   schedulable?: boolean
+  unavailable_until?: string | null
   five_hour?: UpstreamSub2APIWindowUsage | null
   seven_day?: UpstreamSub2APIWindowUsage | null
   seven_day_sonnet?: UpstreamSub2APIWindowUsage | null

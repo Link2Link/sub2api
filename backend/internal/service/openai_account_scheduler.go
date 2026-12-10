@@ -3252,6 +3252,9 @@ func openAISchedulingSevenDayResetWindowEnd(account *Account, now time.Time) (ti
 	if end, ok := openAICodexWindowResetAt(account.Extra, "7d"); ok && now.Before(end) {
 		return end, true
 	}
+	if end, ok := upstreamBillingProbeResetWindowEnd(account, "7d", now); ok {
+		return end, true
+	}
 	return time.Time{}, false
 }
 
@@ -3274,6 +3277,9 @@ func openAISchedulingResetWindowEnd(account *Account, now time.Time) (time.Time,
 	}
 	if end := account.SessionWindowEnd; end != nil && now.Before(*end) {
 		return *end, true
+	}
+	if end, ok := upstreamBillingProbeResetWindowEnd(account, "5h", now); ok {
+		return end, true
 	}
 	return time.Time{}, false
 }

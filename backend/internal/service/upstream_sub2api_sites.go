@@ -60,18 +60,19 @@ type UpstreamSub2APIWindowUsage struct {
 // UpstreamSub2APIPoolAccountUsage is a sanitized view of one upstream Sub2API
 // pool account's subscription usage windows.
 type UpstreamSub2APIPoolAccountUsage struct {
-	AccountID      int64                       `json:"account_id"`
-	Name           string                      `json:"name"`
-	Platform       string                      `json:"platform,omitempty"`
-	Type           string                      `json:"type,omitempty"`
-	Status         string                      `json:"status,omitempty"`
-	Schedulable    bool                        `json:"schedulable"`
-	FiveHour       *UpstreamSub2APIWindowUsage `json:"five_hour,omitempty"`
-	SevenDay       *UpstreamSub2APIWindowUsage `json:"seven_day,omitempty"`
-	SevenDaySonnet *UpstreamSub2APIWindowUsage `json:"seven_day_sonnet,omitempty"`
-	SevenDayFable  *UpstreamSub2APIWindowUsage `json:"seven_day_fable,omitempty"`
-	ThirtyDay      *UpstreamSub2APIWindowUsage `json:"thirty_day,omitempty"`
-	Error          string                      `json:"error,omitempty"`
+	AccountID        int64                       `json:"account_id"`
+	Name             string                      `json:"name"`
+	Platform         string                      `json:"platform,omitempty"`
+	Type             string                      `json:"type,omitempty"`
+	Status           string                      `json:"status,omitempty"`
+	Schedulable      bool                        `json:"schedulable"`
+	UnavailableUntil *time.Time                  `json:"unavailable_until,omitempty"`
+	FiveHour         *UpstreamSub2APIWindowUsage `json:"five_hour,omitempty"`
+	SevenDay         *UpstreamSub2APIWindowUsage `json:"seven_day,omitempty"`
+	SevenDaySonnet   *UpstreamSub2APIWindowUsage `json:"seven_day_sonnet,omitempty"`
+	SevenDayFable    *UpstreamSub2APIWindowUsage `json:"seven_day_fable,omitempty"`
+	ThirtyDay        *UpstreamSub2APIWindowUsage `json:"thirty_day,omitempty"`
+	Error            string                      `json:"error,omitempty"`
 }
 
 // normalizeUpstreamSub2APISiteOrigin canonicalizes a base URL to `scheme://host[:port]`
@@ -354,13 +355,16 @@ func (s *UpstreamBillingProbeService) doAdminAPIRequest(
 }
 
 type upstreamAdminAccountItem struct {
-	ID          int64          `json:"id"`
-	Name        string         `json:"name"`
-	Platform    string         `json:"platform"`
-	Type        string         `json:"type"`
-	Status      string         `json:"status"`
-	Schedulable bool           `json:"schedulable"`
-	Extra       map[string]any `json:"extra"`
+	ID                     int64          `json:"id"`
+	Name                   string         `json:"name"`
+	Platform               string         `json:"platform"`
+	Type                   string         `json:"type"`
+	Status                 string         `json:"status"`
+	Schedulable            bool           `json:"schedulable"`
+	RateLimitResetAt       *string        `json:"rate_limit_reset_at"`
+	OverloadUntil          *string        `json:"overload_until"`
+	TempUnschedulableUntil *string        `json:"temp_unschedulable_until"`
+	Extra                  map[string]any `json:"extra"`
 }
 
 type upstreamAdminAccountListEnvelope struct {
@@ -530,16 +534,18 @@ func (s *UpstreamBillingProbeService) fetchUpstreamPoolAccountsUsage(
 		}
 	}
 
+	now := s.currentTime().UTC()
 	out := make([]UpstreamSub2APIPoolAccountUsage, 0, len(ordered))
 	for _, item := range ordered {
 		idKey := strconv.FormatInt(item.ID, 10)
 		entry := UpstreamSub2APIPoolAccountUsage{
-			AccountID:   item.ID,
-			Name:        sanitizeProbeText(item.Name, 100),
-			Platform:    sanitizeProbeText(item.Platform, 32),
-			Type:        sanitizeProbeText(item.Type, 32),
-			Status:      sanitizeProbeText(item.Status, 32),
-			Schedulable: item.Schedulable,
+			AccountID:        item.ID,
+			Name:             sanitizeProbeText(item.Name, 100),
+			Platform:         sanitizeProbeText(item.Platform, 32),
+			Type:             sanitizeProbeText(item.Type, 32),
+			Status:           sanitizeProbeText(item.Status, 32),
+			Schedulable:      item.Schedulable,
+			UnavailableUntil: latestFutureUpstreamTimestamp(now, item.RateLimitResetAt, item.OverloadUntil, item.TempUnschedulableUntil),
 		}
 		if u, ok := batchUsage[idKey]; ok {
 			entry.FiveHour = convertAdminUsageProgress(u.FiveHour)
@@ -611,4 +617,448 @@ func (s *UpstreamBillingProbeService) fetchUpstreamPoolAccountsUsage(
 		out = append(out, entry)
 	}
 	return out, groupID, nil
+}
+
+func latestFutureUpstreamTimestamp(now time.Time, rawTimestamps ...*string) *time.Time {
+	var latest *time.Time
+	for _, raw := range rawTimestamps {
+		ts := parseOptionalRFC3339(raw)
+		if ts == nil || !now.Before(*ts) {
+			continue
+		}
+		if latest == nil || ts.After(*latest) {
+			t := *ts
+			latest = &t
+		}
+	}
+	return latest
+}
+
+type upstreamWindowReading struct {
+	utilization float64
+	hasUtil     bool
+	resetsAt    *time.Time
+}
+
+type upstreamPoolWindowCandidate struct {
+	status           string
+	schedulable      bool
+	unavailableUntil *time.Time
+	fiveHour         upstreamWindowReading
+	sevenDay         upstreamWindowReading
+}
+
+type upstreamRateLimitReading struct {
+	window  string
+	limit   float64
+	used    float64
+	resetAt *time.Time
+}
+
+type upstreamSubscriptionWeeklyReading struct {
+	weeklyLimitUSD    float64
+	hasWeeklyLimit    bool
+	weeklyUsageUSD    float64
+	weeklyWindowStart *time.Time
+	expiresAt         *time.Time
+}
+
+// upstreamBillingProbeResetWindowEnd extracts the soonest active reset timestamp
+// for the requested window ("7d" or "5h") from an API-key account's persisted
+// upstream_billing_probe usage snapshot so upstream-synced Sub2API accounts can
+// participate in same-priority soonest-reset scheduling alongside local OAuth
+// and Codex accounts.
+func upstreamBillingProbeResetWindowEnd(account *Account, window string, now time.Time) (time.Time, bool) {
+	if account == nil || len(account.Extra) == 0 {
+		return time.Time{}, false
+	}
+	if account.Type != "" && account.Type != AccountTypeAPIKey {
+		return time.Time{}, false
+	}
+	rawProbe, ok := account.Extra[UpstreamBillingProbeExtraKey]
+	if !ok || rawProbe == nil {
+		return time.Time{}, false
+	}
+	switch typed := rawProbe.(type) {
+	case *UpstreamBillingProbeSnapshot:
+		if typed == nil || typed.Usage == nil {
+			return time.Time{}, false
+		}
+		return upstreamUsageDataResetWindowEnd(typed.Usage, window, now)
+	case UpstreamBillingProbeSnapshot:
+		if typed.Usage == nil {
+			return time.Time{}, false
+		}
+		return upstreamUsageDataResetWindowEnd(typed.Usage, window, now)
+	case map[string]any:
+		rawUsage, ok := typed["usage"]
+		if !ok || rawUsage == nil {
+			return time.Time{}, false
+		}
+		return upstreamRawUsageResetWindowEnd(rawUsage, window, now)
+	default:
+		return time.Time{}, false
+	}
+}
+
+func upstreamUsageDataResetWindowEnd(usage *UpstreamSub2APIUsageData, window string, now time.Time) (time.Time, bool) {
+	if usage == nil {
+		return time.Time{}, false
+	}
+	if usage.ExpiresAt != nil && !now.Before(*usage.ExpiresAt) {
+		return time.Time{}, false
+	}
+	if len(usage.PoolAccounts) > 0 {
+		var (
+			minEnd          time.Time
+			hasMin          bool
+			hasEligiblePool bool
+		)
+		for _, pool := range usage.PoolAccounts {
+			candidate := upstreamPoolWindowCandidate{
+				status:           pool.Status,
+				schedulable:      pool.Schedulable,
+				unavailableUntil: pool.UnavailableUntil,
+				fiveHour:         upstreamWindowReadingFromStruct(pool.FiveHour),
+				sevenDay:         upstreamWindowReadingFromStruct(pool.SevenDay),
+			}
+			end, hasReset, eligible := evaluateUpstreamPoolAccount(candidate, window, now)
+			if eligible {
+				hasEligiblePool = true
+			}
+			if hasReset && (!hasMin || end.Before(minEnd)) {
+				minEnd = end
+				hasMin = true
+			}
+		}
+		if hasMin {
+			return minEnd, true
+		}
+		if !hasEligiblePool {
+			return time.Time{}, false
+		}
+	}
+
+	rateLimits := make([]upstreamRateLimitReading, 0, len(usage.RateLimits))
+	for _, rl := range usage.RateLimits {
+		rateLimits = append(rateLimits, upstreamRateLimitReading{
+			window:  rl.Window,
+			limit:   rl.Limit,
+			used:    rl.Used,
+			resetAt: rl.ResetAt,
+		})
+	}
+	var sub *upstreamSubscriptionWeeklyReading
+	if usage.Subscription != nil {
+		reading := upstreamSubscriptionWeeklyReading{
+			weeklyUsageUSD:    usage.Subscription.WeeklyUsageUSD,
+			weeklyWindowStart: usage.Subscription.WeeklyWindowStart,
+			expiresAt:         usage.Subscription.ExpiresAt,
+		}
+		if usage.Subscription.WeeklyLimitUSD != nil {
+			reading.weeklyLimitUSD = *usage.Subscription.WeeklyLimitUSD
+			reading.hasWeeklyLimit = true
+		}
+		sub = &reading
+	}
+	return evaluateUpstreamKeyLevelResetWindow(rateLimits, sub, window, now)
+}
+
+func upstreamRawUsageResetWindowEnd(rawUsage any, window string, now time.Time) (time.Time, bool) {
+	switch typed := rawUsage.(type) {
+	case *UpstreamSub2APIUsageData:
+		return upstreamUsageDataResetWindowEnd(typed, window, now)
+	case UpstreamSub2APIUsageData:
+		return upstreamUsageDataResetWindowEnd(&typed, window, now)
+	case map[string]any:
+		if expiresAt := parseSchedulingResetAt(typed["expires_at"]); expiresAt != nil && !now.Before(*expiresAt) {
+			return time.Time{}, false
+		}
+		if rawPools, ok := typed["pool_accounts"]; ok && rawPools != nil {
+			var (
+				minEnd          time.Time
+				hasMin          bool
+				hasPoolAccounts bool
+				hasEligiblePool bool
+			)
+			forEachUpstreamPoolCandidate(rawPools, func(candidate upstreamPoolWindowCandidate) {
+				hasPoolAccounts = true
+				end, hasReset, eligible := evaluateUpstreamPoolAccount(candidate, window, now)
+				if eligible {
+					hasEligiblePool = true
+				}
+				if hasReset && (!hasMin || end.Before(minEnd)) {
+					minEnd = end
+					hasMin = true
+				}
+			})
+			if hasPoolAccounts {
+				if hasMin {
+					return minEnd, true
+				}
+				if !hasEligiblePool {
+					return time.Time{}, false
+				}
+			}
+		}
+
+		rateLimits := extractUpstreamRateLimits(typed["rate_limits"])
+		sub := extractUpstreamSubscriptionWeekly(typed["subscription"])
+		return evaluateUpstreamKeyLevelResetWindow(rateLimits, sub, window, now)
+	default:
+		return time.Time{}, false
+	}
+}
+
+func forEachUpstreamPoolCandidate(rawPools any, fn func(upstreamPoolWindowCandidate)) {
+	switch typed := rawPools.(type) {
+	case []UpstreamSub2APIPoolAccountUsage:
+		for _, pool := range typed {
+			fn(upstreamPoolWindowCandidate{
+				status:           pool.Status,
+				schedulable:      pool.Schedulable,
+				unavailableUntil: pool.UnavailableUntil,
+				fiveHour:         upstreamWindowReadingFromStruct(pool.FiveHour),
+				sevenDay:         upstreamWindowReadingFromStruct(pool.SevenDay),
+			})
+		}
+	case []*UpstreamSub2APIPoolAccountUsage:
+		for _, pool := range typed {
+			if pool == nil {
+				continue
+			}
+			fn(upstreamPoolWindowCandidate{
+				status:           pool.Status,
+				schedulable:      pool.Schedulable,
+				unavailableUntil: pool.UnavailableUntil,
+				fiveHour:         upstreamWindowReadingFromStruct(pool.FiveHour),
+				sevenDay:         upstreamWindowReadingFromStruct(pool.SevenDay),
+			})
+		}
+	case []any:
+		for _, item := range typed {
+			switch p := item.(type) {
+			case UpstreamSub2APIPoolAccountUsage:
+				fn(upstreamPoolWindowCandidate{
+					status:           p.Status,
+					schedulable:      p.Schedulable,
+					unavailableUntil: p.UnavailableUntil,
+					fiveHour:         upstreamWindowReadingFromStruct(p.FiveHour),
+					sevenDay:         upstreamWindowReadingFromStruct(p.SevenDay),
+				})
+			case *UpstreamSub2APIPoolAccountUsage:
+				if p == nil {
+					continue
+				}
+				fn(upstreamPoolWindowCandidate{
+					status:           p.Status,
+					schedulable:      p.Schedulable,
+					unavailableUntil: p.UnavailableUntil,
+					fiveHour:         upstreamWindowReadingFromStruct(p.FiveHour),
+					sevenDay:         upstreamWindowReadingFromStruct(p.SevenDay),
+				})
+			case map[string]any:
+				status, _ := p["status"].(string)
+				schedulable := true
+				if rawSched, exists := p["schedulable"]; exists {
+					if b, ok := rawSched.(bool); ok {
+						schedulable = b
+					}
+				}
+				fn(upstreamPoolWindowCandidate{
+					status:           status,
+					schedulable:      schedulable,
+					unavailableUntil: parseSchedulingResetAt(p["unavailable_until"]),
+					fiveHour:         extractUpstreamWindowReading(p["five_hour"]),
+					sevenDay:         extractUpstreamWindowReading(p["seven_day"]),
+				})
+			}
+		}
+	}
+}
+
+func upstreamWindowReadingFromStruct(w *UpstreamSub2APIWindowUsage) upstreamWindowReading {
+	if w == nil {
+		return upstreamWindowReading{}
+	}
+	return upstreamWindowReading{
+		utilization: w.Utilization,
+		hasUtil:     true,
+		resetsAt:    w.ResetsAt,
+	}
+}
+
+func extractUpstreamWindowReading(raw any) upstreamWindowReading {
+	switch typed := raw.(type) {
+	case *UpstreamSub2APIWindowUsage:
+		return upstreamWindowReadingFromStruct(typed)
+	case UpstreamSub2APIWindowUsage:
+		return upstreamWindowReadingFromStruct(&typed)
+	case map[string]any:
+		util, hasUtil := resolveAccountExtraNumber(typed, "utilization")
+		return upstreamWindowReading{
+			utilization: util,
+			hasUtil:     hasUtil,
+			resetsAt:    parseSchedulingResetAt(typed["resets_at"]),
+		}
+	default:
+		return upstreamWindowReading{}
+	}
+}
+
+func upstreamWindowReadingExhausted(reading upstreamWindowReading, now time.Time) bool {
+	return reading.hasUtil &&
+		!math.IsNaN(reading.utilization) &&
+		!math.IsInf(reading.utilization, 0) &&
+		reading.utilization >= 100 &&
+		reading.resetsAt != nil &&
+		now.Before(*reading.resetsAt)
+}
+
+func evaluateUpstreamPoolAccount(pool upstreamPoolWindowCandidate, window string, now time.Time) (time.Time, bool, bool) {
+	if status := strings.TrimSpace(pool.status); status != "" && !strings.EqualFold(status, StatusActive) {
+		return time.Time{}, false, false
+	}
+	if !pool.schedulable {
+		return time.Time{}, false, false
+	}
+	if pool.unavailableUntil != nil && now.Before(*pool.unavailableUntil) {
+		return time.Time{}, false, false
+	}
+	if upstreamWindowReadingExhausted(pool.fiveHour, now) || upstreamWindowReadingExhausted(pool.sevenDay, now) {
+		return time.Time{}, false, false
+	}
+	var target *time.Time
+	switch window {
+	case "7d":
+		target = pool.sevenDay.resetsAt
+	case "5h":
+		target = pool.fiveHour.resetsAt
+	}
+	if target != nil && now.Before(*target) {
+		return *target, true, true
+	}
+	return time.Time{}, false, true
+}
+
+func extractUpstreamRateLimits(raw any) []upstreamRateLimitReading {
+	switch typed := raw.(type) {
+	case []UpstreamSub2APIRateLimitWindow:
+		out := make([]upstreamRateLimitReading, 0, len(typed))
+		for _, rl := range typed {
+			out = append(out, upstreamRateLimitReading{
+				window:  rl.Window,
+				limit:   rl.Limit,
+				used:    rl.Used,
+				resetAt: rl.ResetAt,
+			})
+		}
+		return out
+	case []any:
+		out := make([]upstreamRateLimitReading, 0, len(typed))
+		for _, item := range typed {
+			switch rl := item.(type) {
+			case UpstreamSub2APIRateLimitWindow:
+				out = append(out, upstreamRateLimitReading{
+					window:  rl.Window,
+					limit:   rl.Limit,
+					used:    rl.Used,
+					resetAt: rl.ResetAt,
+				})
+			case map[string]any:
+				win, _ := rl["window"].(string)
+				limit, _ := resolveAccountExtraNumber(rl, "limit")
+				used, _ := resolveAccountExtraNumber(rl, "used")
+				out = append(out, upstreamRateLimitReading{
+					window:  win,
+					limit:   limit,
+					used:    used,
+					resetAt: parseSchedulingResetAt(rl["reset_at"]),
+				})
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func extractUpstreamSubscriptionWeekly(raw any) *upstreamSubscriptionWeeklyReading {
+	switch typed := raw.(type) {
+	case *UpstreamSub2APISubscription:
+		if typed == nil {
+			return nil
+		}
+		out := &upstreamSubscriptionWeeklyReading{
+			weeklyUsageUSD:    typed.WeeklyUsageUSD,
+			weeklyWindowStart: typed.WeeklyWindowStart,
+			expiresAt:         typed.ExpiresAt,
+		}
+		if typed.WeeklyLimitUSD != nil {
+			out.weeklyLimitUSD = *typed.WeeklyLimitUSD
+			out.hasWeeklyLimit = true
+		}
+		return out
+	case UpstreamSub2APISubscription:
+		return extractUpstreamSubscriptionWeekly(&typed)
+	case map[string]any:
+		limit, hasLimit := resolveAccountExtraNumber(typed, "weekly_limit_usd")
+		used, _ := resolveAccountExtraNumber(typed, "weekly_usage_usd")
+		return &upstreamSubscriptionWeeklyReading{
+			weeklyLimitUSD:    limit,
+			hasWeeklyLimit:    hasLimit,
+			weeklyUsageUSD:    used,
+			weeklyWindowStart: parseSchedulingResetAt(typed["weekly_window_start"]),
+			expiresAt:         parseSchedulingResetAt(typed["expires_at"]),
+		}
+	default:
+		return nil
+	}
+}
+
+func evaluateUpstreamKeyLevelResetWindow(
+	rateLimits []upstreamRateLimitReading,
+	sub *upstreamSubscriptionWeeklyReading,
+	window string,
+	now time.Time,
+) (time.Time, bool) {
+	var (
+		minEnd time.Time
+		hasMin bool
+	)
+	for _, rl := range rateLimits {
+		if math.IsNaN(rl.limit) || math.IsInf(rl.limit, 0) || rl.limit <= 0 {
+			continue
+		}
+		if !math.IsNaN(rl.used) && !math.IsInf(rl.used, 0) && rl.used >= rl.limit &&
+			rl.resetAt != nil && now.Before(*rl.resetAt) {
+			return time.Time{}, false
+		}
+		if strings.EqualFold(strings.TrimSpace(rl.window), window) && rl.resetAt != nil && now.Before(*rl.resetAt) {
+			if !hasMin || rl.resetAt.Before(minEnd) {
+				minEnd = *rl.resetAt
+				hasMin = true
+			}
+		}
+	}
+
+	if sub != nil {
+		if sub.expiresAt != nil && !now.Before(*sub.expiresAt) {
+			return minEnd, hasMin
+		}
+		if sub.hasWeeklyLimit && !math.IsNaN(sub.weeklyLimitUSD) && !math.IsInf(sub.weeklyLimitUSD, 0) && sub.weeklyLimitUSD > 0 && sub.weeklyWindowStart != nil {
+			weeklyEnd := sub.weeklyWindowStart.Add(7 * 24 * time.Hour)
+			if now.Before(weeklyEnd) {
+				if !math.IsNaN(sub.weeklyUsageUSD) && !math.IsInf(sub.weeklyUsageUSD, 0) && sub.weeklyUsageUSD >= sub.weeklyLimitUSD {
+					return time.Time{}, false
+				}
+				if window == "7d" && (!hasMin || weeklyEnd.Before(minEnd)) {
+					minEnd = weeklyEnd
+					hasMin = true
+				}
+			}
+		}
+	}
+
+	return minEnd, hasMin
 }
