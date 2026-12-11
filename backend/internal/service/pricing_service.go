@@ -1756,6 +1756,12 @@ func (s *PricingService) matchOpenAIModel(model string) *LiteLLMModelPricing {
 		}
 		return openAIGPT61TerraFallbackPricing
 	}
+	if base := openai.GPT63ModelID(model); base != "" {
+		if pricing, ok := s.pricingData[base]; ok {
+			return pricing
+		}
+		return openAIGPT62AstraFallbackPricing // Same published token rates ($8/$40 per 1M, 272k 2x/1.5x).
+	}
 	if base := openai.GPT62ModelID(model); base != "" {
 		if pricing, ok := s.pricingData[base]; ok {
 			return pricing

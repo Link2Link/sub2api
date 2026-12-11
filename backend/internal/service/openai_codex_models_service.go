@@ -566,8 +566,8 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 		// The October 12, 2026 Codex/Work default increased to 500k after
 		// the bundled official snapshot. Explicit upstream metadata still wins.
 		descriptor.ContextWindow = 500_000
-		// The two 6.2 descriptors now occupy the first two slots.
-		descriptor.Priority = 3
+		// GPT-6.3 Astra and the two 6.2 descriptors now occupy the first three slots.
+		descriptor.Priority = 4
 	}
 	var metadata json.RawMessage
 	switch openai.GPT62ModelID(modelID) {
@@ -582,6 +582,18 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 		}
 		descriptor.Slug = modelID
 		descriptor.officialMetadata = metadata
+		if openai.GPT62ModelID(modelID) == "gpt-6.2-sol" {
+			descriptor.Priority = 2
+		} else {
+			descriptor.Priority = 3
+		}
+	}
+	if openai.GPT63ModelID(modelID) == "gpt-6.3-astra" {
+		if err := json.Unmarshal(openai.CodexGPT63AstraMetadata, &descriptor); err != nil {
+			panic(err)
+		}
+		descriptor.Slug = modelID
+		descriptor.officialMetadata = openai.CodexGPT63AstraMetadata
 	}
 	if openai.IsGPT61TerraModelSpelling(modelID) {
 		// The Codex descriptor differs from the API model page: Codex offers
@@ -691,10 +703,16 @@ func configuredCodexGPTReasoningLevels(modelID string) []configuredCodexReasonin
 			Description: "Maximum reasoning depth for complex tasks",
 		})
 	}
-	if isOpenAIGPT6AstraModel(modelID) || openai.IsGPT61SolModelSpelling(modelID) || normalized == "gpt-5.6-sol" || normalized == "gpt-5.6-terra" {
+	if isOpenAIGPT6AstraModel(modelID) || openai.IsGPT61SolModelSpelling(modelID) || openai.GPT62ModelID(modelID) != "" || openai.GPT63ModelID(modelID) != "" || normalized == "gpt-5.6-sol" || normalized == "gpt-5.6-terra" {
 		levels = append(levels, configuredCodexReasoningLevel{
 			Effort:      "ultra",
 			Description: "Maximum reasoning with automatic task delegation",
+		})
+	}
+	if openai.GPT63ModelID(modelID) != "" {
+		levels = append(levels, configuredCodexReasoningLevel{
+			Effort:      "persistent",
+			Description: "Keep working on long-running tasks",
 		})
 	}
 	return levels
@@ -2214,6 +2232,7 @@ func CodexModelsManifestETag(body []byte) string {
 }
 
 var apiKeyCodexModelsWithoutResponsesLite = map[string]struct{}{
+	"gpt-6.3-astra": {},
 	"gpt-6.2-sol":   {},
 	"gpt-6.2-astra": {},
 	"gpt-6.1-terra": {},
