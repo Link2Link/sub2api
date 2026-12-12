@@ -207,8 +207,8 @@ const notices = computed<Notice[]>(() => {
 const emptyText = (axis: 'cost' | 'speed') => {
   if (loadError.value) return t('usage.modelFrontier.loadFailed')
   if (data.value && !hasScoreSource.value) return t('usage.modelFrontier.noScores')
-  if (axis === 'cost') return t('usage.modelFrontier.noCostData', { n: data.value?.min_requests ?? 5 })
-  return t('usage.modelFrontier.noSpeedData', { n: data.value?.min_tps_samples ?? 5 })
+  if (axis === 'cost') return t('usage.modelFrontier.noCostData', { n: data.value?.min_requests ?? 1 })
+  return t('usage.modelFrontier.noSpeedData', { n: data.value?.min_tps_samples ?? 1 })
 }
 
 let controller: AbortController | null = null

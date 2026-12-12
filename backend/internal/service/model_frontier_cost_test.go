@@ -56,10 +56,14 @@ func TestModelFrontierGroupPriceOverrides(t *testing.T) {
 	svc := &ModelFrontierService{billing: billing, resolver: NewModelPricingResolver(nil, billing)}
 	in, out, free := 4e-6, 12e-6, 0.0
 	group := &Group{ID: 10, ModelPricing: []ChannelModelPricing{{Models: []string{"gpt-6.2-sol"}, InputPrice: &in, OutputPrice: &out, CacheReadPrice: &free, CacheWritePrice: &free, ReasoningEffortMultipliers: map[string]float64{"max": 2}}}}
-	p := &ModelFrontierPoint{Model: "gpt-6.2-sol", ReasoningEffort: "max"}
+	p := &ModelFrontierPoint{Model: "gpt-6.2-sol", ScoreReasoningEffort: "max"}
 	q := svc.quoteGroupCost(context.Background(), group, p, .1, standardFrontierMix(), time.Now())
 	require.NotNil(t, q)
 	require.InDelta(t, (.30*4+.10*12)*2*.1, q.CostPerMillion, 1e-10)
+	// 向后兼容：仅填 ReasoningEffort 时仍生效。
+	qFallback := svc.quoteGroupCost(context.Background(), group, &ModelFrontierPoint{Model: "gpt-6.2-sol", ReasoningEffort: "max"}, .1, standardFrontierMix(), time.Now())
+	require.NotNil(t, qFallback)
+	require.InDelta(t, q.CostPerMillion, qFallback.CostPerMillion, 1e-10)
 	group.ModelPricing[0].BillingMode = BillingModePerRequest
 	require.Nil(t, svc.quoteGroupCost(context.Background(), group, p, .1, standardFrontierMix(), time.Now()))
 }

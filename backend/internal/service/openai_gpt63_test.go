@@ -38,7 +38,7 @@ func TestGPT63IdentityEffortAndSampling(t *testing.T) {
 		require.Empty(t, openai.GPT62ModelID(model))
 		require.True(t, isOpenAIGPT6Model(model))
 		require.True(t, configuredCodexSupportsPriorityServiceTier(model))
-		require.False(t, openAIModelSupportsUltrafast(model))
+		require.True(t, openAIModelSupportsUltrafast(model))
 	}
 	for _, effort := range []string{"none", "minimal"} {
 		for _, body := range []string{`{"reasoning":{"effort":"` + effort + `"}}`, `{"reasoning_effort":"` + effort + `"}`, `{"output_config":{"effort":"` + effort + `"}}`, `{"model":"` + base + `-` + effort + `"}`} {
@@ -65,13 +65,11 @@ func TestGPT63IdentityEffortAndSampling(t *testing.T) {
 	require.True(t, changed)
 	require.JSONEq(t, `{"include":["reasoning.encrypted_content"]}`, string(body))
 
-	// GPT-6.3 Astra supports Fast (priority), not Ultrafast: ForceOpenAIUltrafast
-	// falls back to ForceOpenAIFast when enabled, or empty otherwise.
+	// GPT-6.3 Astra is whitelisted for Ultrafast on both group-level and account-level forcing.
 	groupUltraOnly := &Group{ID: 1, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, ForceOpenAIUltrafast: true}
-	require.Empty(t, openAIForcedServiceTier(context.WithValue(context.Background(), ctxkey.Group, groupUltraOnly), &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}, base))
-	groupUltraAndFast := &Group{ID: 1, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, ForceOpenAIFast: true, ForceOpenAIUltrafast: true}
-	require.Equal(t, OpenAIFastTierPriority, openAIForcedServiceTier(context.WithValue(context.Background(), ctxkey.Group, groupUltraAndFast), &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}, base))
-	require.Equal(t, OpenAIFastTierPriority, openAIForcedServiceTier(context.WithValue(context.Background(), ctxkey.Group, groupUltraAndFast), &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Credentials: map[string]any{"plan_type": "promax"}}, base))
+	require.Equal(t, OpenAIFastTierUltrafast, openAIForcedServiceTier(context.WithValue(context.Background(), ctxkey.Group, groupUltraOnly), &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}, base))
+	require.Equal(t, OpenAIFastTierUltrafast, openAIForcedServiceTier(context.WithValue(context.Background(), ctxkey.Group, groupUltraOnly), &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Credentials: map[string]any{"plan_type": "promax"}}, base))
+	require.Equal(t, OpenAIFastTierUltrafast, openAIForcedServiceTier(context.Background(), &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Extra: map[string]any{openAIServiceTierExtraKey: OpenAIFastTierUltrafast}}, base))
 
 	for _, model := range []string{"gpt-6.3", "gpt-6.3-foo", "gpt-6.3-sol", "gpt-6.3-astra-preview"} {
 		require.Empty(t, normalizeKnownOpenAICodexModel(model))
@@ -139,7 +137,7 @@ func TestGPT63PricingAndLongContext(t *testing.T) {
 				for _, tc := range []struct {
 					tier  string
 					ratio float64
-				}{{"", 1}, {"priority", 2}, {"flex", 0.5}} {
+				}{{"", 1}, {"priority", 2}, {"flex", 0.5}, {"ultrafast", 6}} {
 					input.ServiceTier = tc.tier
 					cost, err := svc.CalculateCostUnified(input)
 					require.NoError(t, err)

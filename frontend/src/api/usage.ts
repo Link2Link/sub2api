@@ -373,7 +373,7 @@ export async function getMyErrorDetail(id: number): Promise<UserErrorRequestDeta
 // ==================== Model frontier (cost / speed vs intelligence) ====================
 
 export type ModelFrontierWindow = '1d' | '7d' | '30d'
-export type ModelFrontierMatchType = 'exact' | 'approx' | 'alias' | 'manual'
+export type ModelFrontierMatchType = 'exact' | 'approx' | 'highest' | 'alias' | 'manual'
 
 export interface ModelFrontierPoint {
   key: string
@@ -381,6 +381,8 @@ export interface ModelFrontierPoint {
   model: string
   /** 合并到同一点的全部请求模型名（仅在多于一个时返回） */
   models?: string[]
+  /** 该点使用的 AA 最高推理档位，实际请求档位已聚合 */
+  score_reasoning_effort?: string
   reasoning_effort: string
   /** 以下三项仅管理端返回 */
   requests?: number

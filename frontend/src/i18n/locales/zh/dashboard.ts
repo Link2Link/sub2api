@@ -419,7 +419,7 @@ export default {
     tpsHeaderHint: '端到端加权输出速度（总输出 Token ÷ 总耗时，单位 tok/s，含首字等待）',
     modelFrontier: {
       title: '模型评测（全站）',
-      description: '智能分与速度采用全站样本。智能分按模型与实际推理强度匹配 Artificial Analysis 评测，速度取最近 {n} 次有效请求的平均输出 TPS。',
+      description: '智能分固定采用 Artificial Analysis 中该模型可见的最高推理强度。成本与速度合并全站各实际推理强度的请求，速度取每个模型最近 {n} 次有效请求的平均输出 TPS。',
       windows: { '1d': '近 24 小时', '7d': '近 7 天', '30d': '近 30 天' },
       configButton: '数据源配置',
       costTitle: '成本 vs 智能',
@@ -444,6 +444,7 @@ export default {
       matchTypes: {
         exact: '精确（模型与推理强度一致）',
         approx: '近似（推理强度取最接近的评测档位）',
+        highest: 'AA 最高推理强度',
         alias: '管理员别名',
         manual: '管理员手动评分'
       },
@@ -457,7 +458,7 @@ export default {
       notConfiguredAdmin: '尚未配置 Artificial Analysis 数据源：点击右上角「数据源配置」填写 API Key（免费申请），或用别名规则手动给模型评分。',
       notConfiguredUser: '管理员尚未配置模型智能评分数据源，暂无法绘制评测图。',
       noScores: '暂无智能评分数据',
-      noCostData: '当前分组或窗口没有可比较的模型（需有智能分、可用 Token 价卡和至少 {n} 次请求）',
+      noCostData: '当前分组或窗口没有可比较的模型（需有智能分和可用 Token 价卡）',
       noSpeedData: '当前时间窗口内没有可绘制的模型（速度需至少 {n} 个有效 TPS 样本且能匹配到智能分）',
       loadFailed: '加载模型评测失败',
       lastFetchFailed: '最近一次拉取 Artificial Analysis 数据失败：{error}',
@@ -481,7 +482,7 @@ export default {
         aliases: '别名 / 手动评分规则',
         aliasHintFormat: "每行一条：模型名[{'@'}推理强度] => 目标；模型名支持 * 通配，# 开头为注释，按从上到下第一条命中生效。",
         aliasHintTarget: '目标可以是 AA slug 或完整名称（锁定该条目）、AA 基础名（再按推理强度自动选档）、数字（手动智能分）或 -（不参与绘图）。',
-        aliasHintEffort: '推理强度可选 none / minimal / low / medium / high / xhigh / max；省略或 * 表示任意，default 表示请求未声明推理强度。',
+        aliasHintEffort: '推理强度可选 none / minimal / low / medium / high / xhigh / max / ultra / persistent；省略或 * 表示任意，default 表示请求未声明推理强度。',
         unmatchedPick: '点击未匹配的模型快速添加规则：',
         refreshNow: '立即拉取',
         saved: '配置已保存',

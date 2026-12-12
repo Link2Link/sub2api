@@ -147,11 +147,11 @@ func TestModelFrontierServiceBuildsSnapshot(t *testing.T) {
 
 	stats := &frontierStatsRepoStub{
 		cost: []usagestats.ModelFrontierCostStat{
-			// 带日期/不带日期两个名字命中同一 AA 变体 + 同一推理强度 → 合并为一个点。
+			// 带日期/不带日期两个名字与未声明强度的请求都取同一 AA 最高档位 → 合并为一个点。
 			frontierCost("claude-opus-4-5-20251101", "high", 30, 2_000_000, 6),
 			frontierCost("claude-opus-4-5", "high", 10, 1_000_000, 3),
 			frontierCost("claude-opus-4-5", "", 8, 1_000_000, 1.5),
-			frontierCost("gpt-5", "high", 3, 500_000, 2), // 计费请求 < 5，不出成本，但有 TPS
+			frontierCost("gpt-5", "high", 3, 500_000, 2),
 			frontierCost("internal-model", "", 20, 4_000_000, 1),
 			frontierCost("hidden-model", "", 50, 1_000_000, 1),
 			frontierCost("mystery-model", "", 12, 1_000_000, 1),
@@ -160,7 +160,7 @@ func TestModelFrontierServiceBuildsSnapshot(t *testing.T) {
 			{Model: "claude-opus-4-5-20251101", ReasoningEffort: "high"}: frontierTPS("claude-opus-4-5-20251101", "high", 30, 40),
 			{Model: "claude-opus-4-5", ReasoningEffort: "high"}:          frontierTPS("claude-opus-4-5", "high", 10, 80),
 			{Model: "gpt-5", ReasoningEffort: "high"}:                    frontierTPS("gpt-5", "high", 6, 100),
-			{Model: "claude-opus-4-5", ReasoningEffort: ""}:              frontierTPS("claude-opus-4-5", "", 3, 70), // 样本不足
+			{Model: "claude-opus-4-5", ReasoningEffort: ""}:              frontierTPS("claude-opus-4-5", "", 3, 70),
 		},
 	}
 
@@ -181,25 +181,22 @@ func TestModelFrontierServiceBuildsSnapshot(t *testing.T) {
 	for _, p := range resp.Points {
 		byKey[p.Model+"@"+p.ReasoningEffort] = p
 	}
-	require.Len(t, resp.Points, 4)
+	require.Len(t, resp.Points, 3)
 
-	merged := byKey["claude-opus-4-5-20251101@high"]
+	merged := byKey["claude-opus-4-5-20251101@"]
 	require.Equal(t, []string{"claude-opus-4-5-20251101", "claude-opus-4-5"}, merged.Models)
-	require.Equal(t, int64(40), merged.Requests)
-	require.InDelta(t, 3.0, *merged.CostPerMillion, 1e-9) // (6+3)/(3M) × 1e6
-	require.InDelta(t, 50.0, *merged.AvgOutputTPS, 1e-9)  // (30×40 + 10×80) / 40
+	require.Equal(t, int64(48), merged.Requests)
+	require.InDelta(t, 2.625, *merged.CostPerMillion, 1e-9)     // (6+3+1.5)/(4M) × 1e6
+	require.InDelta(t, 2210.0/43.0, *merged.AvgOutputTPS, 1e-9) // (30×40 + 10×80 + 3×70) / 43
 	require.Equal(t, "Claude Opus 4.5 (Reasoning)", merged.AAName)
+	require.Equal(t, "reasoning", merged.ScoreReasoningEffort)
 	require.Equal(t, "#d97757", merged.CreatorColor)
-	require.Equal(t, FrontierMatchApprox, merged.MatchType)
+	require.Equal(t, FrontierMatchHighest, merged.MatchType)
 
-	noEffort := byKey["claude-opus-4-5@"]
-	require.NotNil(t, noEffort.CostPerMillion)
-	require.Nil(t, noEffort.AvgOutputTPS)
-
-	gpt := byKey["gpt-5@high"]
-	require.Nil(t, gpt.CostPerMillion)
+	gpt := byKey["gpt-5@"]
+	require.InDelta(t, 4.0, *gpt.CostPerMillion, 1e-9)
 	require.InDelta(t, 100.0, *gpt.AvgOutputTPS, 1e-9)
-	require.Equal(t, FrontierMatchExact, gpt.MatchType)
+	require.Equal(t, FrontierMatchHighest, gpt.MatchType)
 	require.InDelta(t, 68.0, gpt.Intelligence, 1e-9)
 
 	manual := byKey["internal-model@"]
@@ -230,6 +227,62 @@ func TestModelFrontierServiceBuildsSnapshot(t *testing.T) {
 
 	_, err = svc.GetFrontier(context.Background(), "2d", false)
 	require.Error(t, err)
+}
+
+func TestModelFrontierServiceUsesHighestAAScoreAndAggregatesEfforts(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.URL.Path != artificialAnalysisModelsPath || r.Header.Get("x-api-key") != "aa-key" {
+			http.Error(w, "unexpected request", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"tier":"free","intelligence_index_version":5,"pagination":{"page":1,"page_size":7,"total_pages":1,"has_more":false},
+			"data":[
+				{"id":"astra-low","name":"GPT-6.3 Astra (Low)","slug":"gpt-6-3-astra-low","model_creator":{"name":"OpenAI","color":"#000000"},"evaluations":{"artificial_analysis_intelligence_index":43}},
+				{"id":"astra-medium","name":"GPT-6.3 Astra (Medium)","slug":"gpt-6-3-astra-medium","model_creator":{"name":"OpenAI","color":"#000000"},"evaluations":{"artificial_analysis_intelligence_index":57}},
+				{"id":"astra-high","name":"GPT-6.3 Astra (High)","slug":"gpt-6-3-astra-high","model_creator":{"name":"OpenAI","color":"#000000"},"evaluations":{"artificial_analysis_intelligence_index":61}},
+				{"id":"astra-xhigh","name":"GPT-6.3 Astra (Xhigh)","slug":"gpt-6-3-astra-xhigh","model_creator":{"name":"OpenAI","color":"#000000"},"evaluations":{"artificial_analysis_intelligence_index":62}},
+				{"id":"astra-max","name":"GPT-6.3 Astra (Max)","slug":"gpt-6-3-astra-max","model_creator":{"name":"OpenAI","color":"#000000"},"evaluations":{"artificial_analysis_intelligence_index":64}},
+				{"id":"astra-persistent","name":"GPT-6.3 Astra (Persistent)","slug":"gpt-6-3-astra-persistent","model_creator":{"name":"OpenAI","color":"#000000"},"evaluations":{"artificial_analysis_intelligence_index":63}}
+			]}`))
+	}))
+	defer server.Close()
+
+	settings := newFrontierSettingRepoStub()
+	cfg, _ := json.Marshal(ArtificialAnalysisConfig{APIKey: "aa-key"})
+	settings.values[SettingKeyArtificialAnalysisConfig] = string(cfg)
+	stats := &frontierStatsRepoStub{
+		cost: []usagestats.ModelFrontierCostStat{
+			frontierCost("gpt-6.3-astra", "medium", 1, 1_000, 1),
+			frontierCost("gpt-6.3-astra", "xhigh", 1, 1_000, 1),
+		},
+		tps: map[usagestats.ModelEffortKey]usagestats.ModelFrontierTPSStat{
+			{Model: "gpt-6.3-astra", ReasoningEffort: "medium"}: frontierTPS("gpt-6.3-astra", "medium", 1, 10),
+			{Model: "gpt-6.3-astra", ReasoningEffort: "xhigh"}:  frontierTPS("gpt-6.3-astra", "xhigh", 1, 20),
+		},
+	}
+
+	svc := NewModelFrontierService(settings, stats, server.Client())
+	svc.baseURL = server.URL
+	resp, err := svc.GetFrontier(context.Background(), "7d", true)
+	require.NoError(t, err)
+	require.Equal(t, int32(1), hits.Load())
+	require.Equal(t, 1, resp.MinRequests)
+	require.Equal(t, 1, resp.MinTPSSamples)
+	require.Len(t, resp.Points, 1)
+
+	p := resp.Points[0]
+	require.Equal(t, int64(2), p.Requests)
+	require.Equal(t, "GPT-6.3 Astra (Max)", p.AAName)
+	require.Equal(t, "gpt-6-3-astra-max", p.AASlug)
+	require.Equal(t, "max", p.ScoreReasoningEffort)
+	require.Equal(t, FrontierMatchHighest, p.MatchType)
+	require.InDelta(t, 64.0, p.Intelligence, 1e-9)
+	require.InDelta(t, 1_000.0, *p.CostPerMillion, 1e-9)
+	require.Equal(t, int64(2), p.TPSSampleCount)
+	require.InDelta(t, 15.0, *p.AvgOutputTPS, 1e-9)
 }
 
 func TestModelFrontierServiceConfigAndRefreshErrors(t *testing.T) {

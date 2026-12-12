@@ -21,6 +21,12 @@ func frontierTestCatalog() []ArtificialAnalysisModel {
 		{ID: "g5-m", Slug: "gpt-5-medium", Name: "GPT-5 (medium)", Intelligence: 66},
 		{ID: "g5-l", Slug: "gpt-5-low", Name: "GPT-5 (low)", Intelligence: 62},
 		{ID: "g5-min", Slug: "gpt-5-minimal", Name: "GPT-5 (minimal)", Intelligence: 45},
+		{ID: "astra-low", Slug: "gpt-6-3-astra-low", Name: "GPT-6.3 Astra (Low)", Intelligence: 43},
+		{ID: "astra-medium", Slug: "gpt-6-3-astra-medium", Name: "GPT-6.3 Astra (Medium)", Intelligence: 57},
+		{ID: "astra-high", Slug: "gpt-6-3-astra-high", Name: "GPT-6.3 Astra (High)", Intelligence: 61},
+		{ID: "astra-xhigh", Slug: "gpt-6-3-astra-xhigh", Name: "GPT-6.3 Astra (Xhigh)", Intelligence: 62},
+		{ID: "astra-max", Slug: "gpt-6-3-astra-max", Name: "GPT-6.3 Astra (Max)", Intelligence: 64},
+		{ID: "astra-persistent", Slug: "gpt-6-3-astra-persistent", Name: "GPT-6.3 Astra (Persistent)", Intelligence: 63},
 		{ID: "g51c", Slug: "gpt-5-1-codex", Name: "GPT-5.1 Codex (high)", Intelligence: 67},
 		{ID: "sol", Slug: "gpt-6-sol", Name: "GPT-6 Sol (max)", Intelligence: 85},
 		{ID: "sol-db", Slug: "gpt-6-sol-daybreak-blue", Name: "GPT-6 Sol (Daybreak Blue, max)", Intelligence: 86},
@@ -84,7 +90,7 @@ func TestSplitAndClassifyAAName(t *testing.T) {
 	require.Equal(t, []string{"Daybreak Blue", "max"}, qs)
 	kind, level, extra := classifyAAQualifiers(qs)
 	require.Equal(t, aaVariantEffort, kind)
-	require.Equal(t, 6, level)
+	require.Equal(t, frontierEffortLevels["max"], level)
 	require.Equal(t, 1, extra)
 
 	kind, level, _ = classifyAAQualifiers([]string{"Non-reasoning"})
@@ -100,7 +106,7 @@ func TestSplitAndClassifyAAName(t *testing.T) {
 
 	kind, level, _ = classifyAAQualifiers([]string{"Max"})
 	require.Equal(t, aaVariantEffort, kind)
-	require.Equal(t, 6, level)
+	require.Equal(t, frontierEffortLevels["max"], level)
 }
 
 func TestMatchFrontierScoreAuto(t *testing.T) {
@@ -151,6 +157,41 @@ func TestMatchFrontierScoreAuto(t *testing.T) {
 		require.False(t, m.matched(), model)
 		require.NotEmpty(t, m.note)
 	}
+}
+
+func TestMatchFrontierHighestScore(t *testing.T) {
+	idx := newAAMatchIndex(frontierTestCatalog())
+	for _, effort := range []string{"", "low", "medium", "high", "xhigh", "max", "persistent"} {
+		m := matchFrontierHighestScore(idx, nil, "gpt-6.3-astra", effort)
+		require.True(t, m.matched(), "gpt-6.3-astra@%s should match", effort)
+		require.Equal(t, "gpt-6-3-astra-max", m.variant.model.Slug, effort)
+		require.Equal(t, FrontierMatchHighest, m.matchType, effort)
+		require.InDelta(t, 64.0, m.variant.model.Intelligence, 1e-9, effort)
+	}
+	require.Equal(t, "max", aaVariantEffortLabel(matchFrontierHighestScore(idx, nil, "gpt-6.3-astra", "").variant))
+
+	// 无 max 时，persistent 应高于 xhigh。
+	persistentOnly := newAAMatchIndex([]ArtificialAnalysisModel{
+		{ID: "xhigh", Slug: "model-xhigh", Name: "Model X (Xhigh)", Intelligence: 62},
+		{ID: "persistent", Slug: "model-persistent", Name: "Model X (Persistent)", Intelligence: 63},
+	})
+	m := matchFrontierHighestScore(persistentOnly, nil, "model-x", "low")
+	require.True(t, m.matched())
+	require.Equal(t, "model-persistent", m.variant.model.Slug)
+	require.Equal(t, "persistent", aaVariantEffortLabel(m.variant))
+
+	// 同档位有额外限定词时优先标准变体。
+	sol := matchFrontierHighestScore(idx, nil, "gpt-6-sol", "low")
+	require.True(t, sol.matched())
+	require.Equal(t, "gpt-6-sol", sol.variant.model.Slug)
+
+	// 无 effort 限定的别名规则同样取目标模型族的最高推理档位。
+	rules, errs := parseFrontierAliasRules("deepseek-reasoner => DeepSeek V4 Flash")
+	require.Empty(t, errs)
+	aliased := matchFrontierHighestScore(idx, rules, "deepseek-reasoner", "low")
+	require.True(t, aliased.matched())
+	require.Equal(t, FrontierMatchAlias, aliased.matchType)
+	require.Equal(t, "deepseek-v4-flash-max", aliased.variant.model.Slug)
 }
 
 func TestMatchFrontierScoreAliases(t *testing.T) {
@@ -205,7 +246,7 @@ legacy@none => Claude Opus 4.5 (Non-reasoning)
 }
 
 func TestParseFrontierAliasRulesErrors(t *testing.T) {
-	_, errs := parseFrontierAliasRules("no arrow here\nm@ultra => x\n@high => y\nok => 1")
+	_, errs := parseFrontierAliasRules("no arrow here\nm@not-an-effort => x\n@high => y\nok => 1")
 	require.Len(t, errs, 3)
 	require.Contains(t, errs[0], "line 1")
 	require.Contains(t, errs[1], "line 2")

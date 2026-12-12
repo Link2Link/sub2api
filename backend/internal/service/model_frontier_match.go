@@ -18,20 +18,22 @@ import (
 // 匹配分两步：
 //  1. 模型族：把两边都归一成"无序 token 集合"（版本号 4-5 → 4.5、去日期/去 preview 等噪声、
 //     去厂商前缀），按 精确 → 去日期 → 去品牌词 → 去模式词(thinking/high…) 的顺序逐级放宽查找。
-//  2. 推理强度：在同一模型族的 AA 变体里，按请求实际转发的 reasoning_effort 选最接近的档位；
-//     请求没带 effort 时优先无括号变体，其次按 medium 就近；模型名里的 -thinking / -high 作为提示。
+//  2. 推理强度：评测图按同一模型族中 AA 可见的最高推理档位取分；
+//     管理员显式指定的别名规则仍可锁定某个具体变体。
 //
 // 自动匹配不可能覆盖所有命名，管理员可用别名规则覆盖（见 parseFrontierAliasRules）。
 
 // 推理强度阶梯；none 等价于 AA 的 "Non-reasoning"。
 var frontierEffortLevels = map[string]int{
-	"none":    0,
-	"minimal": 1,
-	"low":     2,
-	"medium":  3,
-	"high":    4,
-	"xhigh":   5,
-	"max":     6,
+	"none":       0,
+	"minimal":    1,
+	"low":        2,
+	"medium":     3,
+	"high":       4,
+	"xhigh":      5,
+	"persistent": 6,
+	"max":        7,
+	"ultra":      8,
 }
 
 // AA "(Reasoning)" 变体视作 high 档。
@@ -156,6 +158,8 @@ var aaModeTokens = map[string]string{
 	"high":         "high",
 	"xhigh":        "xhigh",
 	"max":          "max",
+	"ultra":        "ultra",
+	"persistent":   "persistent",
 	"instant":      "none",
 }
 
@@ -453,6 +457,50 @@ func pickAAVariant(candidates []*aaVariant, effort, hint string) (*aaVariant, bo
 	return best, exact
 }
 
+// pickHighestAAVariant selects the strongest reasoning variant available in AA.
+// The chart deliberately uses this variant for every request bucket of a model,
+// so different observed efforts do not create vertically aligned duplicate points.
+func pickHighestAAVariant(candidates []*aaVariant) *aaVariant {
+	var best *aaVariant
+	bestLevel := -1
+	for _, v := range candidates {
+		level := v.level
+		if v.kind == aaVariantPlain {
+			level = -1
+		}
+		if best == nil || level > bestLevel ||
+			(level == bestLevel && v.extra < best.extra) ||
+			(level == bestLevel && v.extra == best.extra && aaVariantNewer(v, best)) {
+			best = v
+			bestLevel = level
+		}
+	}
+	return best
+}
+
+// aaVariantEffortLabel returns the AA effort label used for the score. It is kept
+// separate from the observed request effort because one chart point aggregates
+// all observed efforts for the same model.
+func aaVariantEffortLabel(v *aaVariant) string {
+	if v == nil || v.model == nil {
+		return ""
+	}
+	if v.kind == aaVariantNonReasoning {
+		return "none"
+	}
+	_, qualifiers := splitAAName(v.model.Name)
+	for _, qualifier := range qualifiers {
+		effort := normalizeFrontierEffort(qualifier)
+		if _, ok := frontierEffortLevels[effort]; ok {
+			return effort
+		}
+	}
+	if v.kind == aaVariantReasoning {
+		return "reasoning"
+	}
+	return ""
+}
+
 func aaVariantNewer(a, b *aaVariant) bool {
 	if a.model.ReleaseDate != b.model.ReleaseDate {
 		return a.model.ReleaseDate > b.model.ReleaseDate
@@ -546,10 +594,11 @@ func matchFrontierAliasRule(rules []frontierAliasRule, model, effort string) *fr
 // ---------------------------------------------------------------------------
 
 const (
-	FrontierMatchExact  = "exact"  // 模型族与推理档位都精确对应
-	FrontierMatchApprox = "approx" // 模型族对应，推理档位取最接近的变体
-	FrontierMatchAlias  = "alias"  // 管理员别名规则指定
-	FrontierMatchManual = "manual" // 管理员手动给分
+	FrontierMatchExact   = "exact"   // 模型族与推理档位都精确对应
+	FrontierMatchApprox  = "approx"  // 模型族对应，推理档位取最接近的变体
+	FrontierMatchHighest = "highest" // 模型族对应，固定取 AA 可见的最高推理档位
+	FrontierMatchAlias   = "alias"   // 管理员别名规则指定
+	FrontierMatchManual  = "manual"  // 管理员手动给分
 )
 
 type frontierScoreMatch struct {
@@ -596,4 +645,42 @@ func matchFrontierScore(idx *aaMatchIndex, rules []frontierAliasRule, model, eff
 		matchType = FrontierMatchExact
 	}
 	return frontierScoreMatch{variant: v, matchType: matchType}
+}
+
+// matchFrontierHighestScore matches a model without using the observed request
+// effort for automatic scoring. Explicit effort-scoped aliases remain honored.
+func matchFrontierHighestScore(idx *aaMatchIndex, rules []frontierAliasRule, model, effort string) frontierScoreMatch {
+	if rule := matchFrontierAliasRule(rules, model, effort); rule != nil {
+		target := strings.TrimSpace(rule.target)
+		if target == "-" {
+			return frontierScoreMatch{excluded: true}
+		}
+		if score, err := strconv.ParseFloat(target, 64); err == nil {
+			if score < 0 || score > 1000 {
+				return frontierScoreMatch{note: "alias line " + strconv.Itoa(rule.line) + ": score out of range"}
+			}
+			return frontierScoreMatch{manualScore: &score, matchType: FrontierMatchManual}
+		}
+		exactVariant, family := idx.lookupTarget(target)
+		if exactVariant != nil {
+			return frontierScoreMatch{variant: exactVariant, matchType: FrontierMatchAlias}
+		}
+		if rule.effort != "" && rule.effort != "default" {
+			if v, _ := pickAAVariant(family, effort, ""); v != nil {
+				return frontierScoreMatch{variant: v, matchType: FrontierMatchAlias}
+			}
+		} else if v := pickHighestAAVariant(family); v != nil {
+			return frontierScoreMatch{variant: v, matchType: FrontierMatchAlias}
+		}
+		return frontierScoreMatch{note: "alias line " + strconv.Itoa(rule.line) + ": target not found in Artificial Analysis catalog"}
+	}
+
+	candidates, _ := idx.lookupFamily(model)
+	if len(candidates) == 0 {
+		return frontierScoreMatch{note: "no Artificial Analysis model matched"}
+	}
+	if v := pickHighestAAVariant(candidates); v != nil {
+		return frontierScoreMatch{variant: v, matchType: FrontierMatchHighest}
+	}
+	return frontierScoreMatch{note: "no Artificial Analysis model matched"}
 }

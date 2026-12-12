@@ -136,7 +136,11 @@ func (s *ModelFrontierService) quoteGroupCost(ctx context.Context, group *Group,
 		tokens.InputTokens += tokens.CacheCreationTokens
 		tokens.CacheCreationTokens = 0
 	}
-	bd, err := s.billing.CalculateTokenCostForRequest(TokenCostRequest{Ctx: ctx, Model: model, Group: group, Tokens: tokens, RateMultiplier: rate, PricingAt: at, ReasoningEffort: point.ReasoningEffort, Resolver: s.resolver, Resolved: resolved})
+	effort := point.ScoreReasoningEffort
+	if effort == "" {
+		effort = point.ReasoningEffort
+	}
+	bd, err := s.billing.CalculateTokenCostForRequest(TokenCostRequest{Ctx: ctx, Model: model, Group: group, Tokens: tokens, RateMultiplier: rate, PricingAt: at, ReasoningEffort: effort, Resolver: s.resolver, Resolved: resolved})
 	if err != nil || bd == nil {
 		return nil
 	}

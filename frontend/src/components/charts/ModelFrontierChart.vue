@@ -131,7 +131,10 @@ const frontier = computed(() =>
 )
 const frontierKeys = computed(() => new Set(frontier.value.map((p) => p.key)))
 
-const pointLabel = (p: ModelFrontierPoint) => (p.reasoning_effort ? `${p.model} (${p.reasoning_effort})` : p.model)
+const pointLabel = (p: ModelFrontierPoint) => {
+  const effort = p.score_reasoning_effort || p.reasoning_effort
+  return effort ? `${p.model} (${effort})` : p.model
+}
 
 const frontierSummary = computed(() => frontier.value.map(pointLabel).join(' → '))
 

@@ -27,7 +27,8 @@ import (
 //   - 智能分来自 Artificial Analysis Intelligence Index（管理员配置 AA API Key，服务端每 24h 拉取一次免费接口并落库）；
 //   - 成本坐标按统一 token 配比和模型标准价计算，窗口实付均价保留作参考；
 //   - 速度 = 全站最近 50 次有效请求的端到端输出 TPS 均值；
-//   - 统计维度为 (请求模型, 实际转发推理强度)，与 AA 的推理档位变体逐一匹配。
+//   - 统计查询按 (请求模型, 实际转发推理强度) 分桶，服务层再将同一模型的所有档位合并；
+//   - 智能分固定取该模型在 AA 目录中可见的最高推理档位。
 // 缓存仅存全站样本；当前用户的分组报价在读取快照副本后计算。用户端隐藏请求量和费用总额。
 
 const (
@@ -48,8 +49,8 @@ const (
 	modelFrontierCacheTTL       = 10 * time.Minute
 	modelFrontierBuildTimeout   = 90 * time.Second
 	ModelFrontierRecentSamples  = 50
-	ModelFrontierMinRequests    = 5
-	ModelFrontierMinTPSSamples  = 5
+	ModelFrontierMinRequests    = 1
+	ModelFrontierMinTPSSamples  = 1
 	modelFrontierDefaultWindow  = "7d"
 	modelFrontierMaxAliasLength = 64 << 10
 )
@@ -99,29 +100,30 @@ type ModelFrontierSourceStatus struct {
 	LastError      string     `json:"last_error,omitempty"`      // 仅管理端
 }
 
-// ModelFrontierPoint 是图上的一个点：一个 AA 变体 × 一个推理强度。
-// 多个请求模型名（如带日期/不带日期的别名）命中同一 AA 变体且推理强度相同时合并。
+// ModelFrontierPoint 是图上的一个点：一个请求模型对应一个 AA 最高推理档位评分。
+// 该模型在窗口内的所有实际推理强度会合并到同一点。
 type ModelFrontierPoint struct {
-	Key             string              `json:"key"`
-	Model           string              `json:"model"`
-	Models          []string            `json:"models,omitempty"`
-	ReasoningEffort string              `json:"reasoning_effort"`
-	Requests        int64               `json:"requests,omitempty"`      // 仅管理端
-	BilledTokens    int64               `json:"billed_tokens,omitempty"` // 仅管理端
-	ActualCost      float64             `json:"actual_cost,omitempty"`   // 仅管理端
-	CostPerMillion  *float64            `json:"cost_per_million_tokens"` // observed user-paid cost
-	GroupCosts      []frontierGroupCost `json:"group_costs,omitempty"`
-	seenGroups      map[int64]bool
-	costEligible    bool
-	TPSSampleCount  int64    `json:"tps_sample_count"`
-	AvgOutputTPS    *float64 `json:"avg_output_tps"`
-	Intelligence    float64  `json:"intelligence_index"`
-	ScoreSource     string   `json:"score_source"` // artificial_analysis | manual
-	AAName          string   `json:"aa_name,omitempty"`
-	AASlug          string   `json:"aa_slug,omitempty"`
-	Creator         string   `json:"creator,omitempty"`
-	CreatorColor    string   `json:"creator_color,omitempty"`
-	MatchType       string   `json:"match_type"`
+	Key                  string              `json:"key"`
+	Model                string              `json:"model"`
+	Models               []string            `json:"models,omitempty"`
+	ReasoningEffort      string              `json:"reasoning_effort"` // 聚合点不再绑定单一实际请求档位
+	ScoreReasoningEffort string              `json:"score_reasoning_effort,omitempty"`
+	Requests             int64               `json:"requests,omitempty"`      // 仅管理端
+	BilledTokens         int64               `json:"billed_tokens,omitempty"` // 仅管理端
+	ActualCost           float64             `json:"actual_cost,omitempty"`   // 仅管理端
+	CostPerMillion       *float64            `json:"cost_per_million_tokens"` // observed user-paid cost
+	GroupCosts           []frontierGroupCost `json:"group_costs,omitempty"`
+	seenGroups           map[int64]bool
+	costEligible         bool
+	TPSSampleCount       int64    `json:"tps_sample_count"`
+	AvgOutputTPS         *float64 `json:"avg_output_tps"`
+	Intelligence         float64  `json:"intelligence_index"`
+	ScoreSource          string   `json:"score_source"` // artificial_analysis | manual
+	AAName               string   `json:"aa_name,omitempty"`
+	AASlug               string   `json:"aa_slug,omitempty"`
+	Creator              string   `json:"creator,omitempty"`
+	CreatorColor         string   `json:"creator_color,omitempty"`
+	MatchType            string   `json:"match_type"`
 }
 
 // ModelFrontierUnmatched 列出未能匹配到智能分的模型（仅管理端，用于配置别名）。
@@ -667,6 +669,7 @@ func (s *ModelFrontierService) GetFrontier(ctx context.Context, window string, a
 type frontierPointAccumulator struct {
 	point          ModelFrontierPoint
 	modelWeights   map[string]int64
+	seenGroups     map[int64]bool
 	billedRequests int64
 	tpsWeighted    float64
 }
@@ -710,7 +713,7 @@ func (s *ModelFrontierService) buildFrontier(ctx context.Context, window string)
 	matched := make([]matchedStat, 0, len(costStats))
 	keys := make([]usagestats.ModelEffortKey, 0, len(costStats))
 	for _, stat := range costStats {
-		m := matchFrontierScore(catalog.index, rules, stat.Model, stat.ReasoningEffort)
+		m := matchFrontierHighestScore(catalog.index, rules, stat.Model, stat.ReasoningEffort)
 		if m.excluded {
 			continue
 		}
@@ -738,7 +741,6 @@ func (s *ModelFrontierService) buildFrontier(ctx context.Context, window string)
 		}
 	}
 
-	groupsByModel := make(map[string]map[int64]bool)
 	accs := make(map[string]*frontierPointAccumulator)
 	order := make([]string, 0)
 	for _, item := range matched {
@@ -747,15 +749,16 @@ func (s *ModelFrontierService) buildFrontier(ctx context.Context, window string)
 		if acc == nil {
 			acc = &frontierPointAccumulator{
 				point: ModelFrontierPoint{
-					Key:             key,
-					ReasoningEffort: item.stat.ReasoningEffort,
-					MatchType:       item.match.matchType,
+					Key:       key,
+					MatchType: item.match.matchType,
 				},
 				modelWeights: make(map[string]int64),
+				seenGroups:   make(map[int64]bool),
 			}
 			if v := item.match.variant; v != nil {
 				acc.point.Intelligence = v.model.Intelligence
 				acc.point.ScoreSource = "artificial_analysis"
+				acc.point.ScoreReasoningEffort = aaVariantEffortLabel(v)
 				acc.point.AAName = v.model.Name
 				acc.point.AASlug = v.model.Slug
 				acc.point.Creator = v.model.Creator
@@ -767,12 +770,8 @@ func (s *ModelFrontierService) buildFrontier(ctx context.Context, window string)
 			accs[key] = acc
 			order = append(order, key)
 		}
-		model := item.stat.Model
-		if groupsByModel[model] == nil {
-			groupsByModel[model] = make(map[int64]bool)
-		}
 		for _, gid := range item.stat.GroupIDs {
-			groupsByModel[model][gid] = true
+			acc.seenGroups[gid] = true
 		}
 		acc.point.Requests += item.stat.Requests
 		acc.modelWeights[item.stat.Model] += item.stat.Requests
@@ -790,8 +789,8 @@ func (s *ModelFrontierService) buildFrontier(ctx context.Context, window string)
 		acc := accs[key]
 		p := acc.point
 		p.Model, p.Models = primaryFrontierModel(acc.modelWeights)
-		p.seenGroups = groupsByModel[p.Model]
-		if acc.billedRequests >= ModelFrontierMinRequests && p.BilledTokens > 0 {
+		p.seenGroups = acc.seenGroups
+		if p.BilledTokens > 0 {
 			v := p.ActualCost / float64(p.BilledTokens) * 1e6
 			p.CostPerMillion = &v
 		}
@@ -815,8 +814,17 @@ func (s *ModelFrontierService) buildFrontier(ctx context.Context, window string)
 	return resp, generation, nil
 }
 
-// 合并点的匹配质量取"最弱"的一项：exact 遇到 approx 降为 approx，alias/manual 保持原样。
+// 合并点的匹配质量保留显式别名/手动评分，其次保留最高档位自动评分。
 func mergeFrontierMatchType(current, next string) string {
+	if current == FrontierMatchAlias || next == FrontierMatchAlias {
+		return FrontierMatchAlias
+	}
+	if current == FrontierMatchManual || next == FrontierMatchManual {
+		return FrontierMatchManual
+	}
+	if current == FrontierMatchHighest || next == FrontierMatchHighest {
+		return FrontierMatchHighest
+	}
 	if current == FrontierMatchExact && next == FrontierMatchApprox {
 		return FrontierMatchApprox
 	}
@@ -829,9 +837,12 @@ func frontierPointKey(m frontierScoreMatch, stat usagestats.ModelFrontierCostSta
 		if identity == "" {
 			identity = m.variant.model.ID
 		}
-		return "aa:" + identity + "|" + m.variant.model.Name + "@" + stat.ReasoningEffort
+		return "aa:" + identity + "|" + m.variant.model.Name
 	}
-	return "manual:" + stat.Model + "@" + stat.ReasoningEffort
+	if m.manualScore != nil {
+		return "manual:" + stat.Model + "|" + strconv.FormatFloat(*m.manualScore, 'g', -1, 64)
+	}
+	return "manual:" + stat.Model
 }
 
 func primaryFrontierModel(weights map[string]int64) (string, []string) {

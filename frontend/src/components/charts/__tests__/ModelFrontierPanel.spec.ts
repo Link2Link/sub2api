@@ -52,7 +52,7 @@ const quote = (cost: number, group = 1) => ({ group_id: group, group_name: `Grou
 
 const points: ModelFrontierPoint[] = [
   point({ key: 'cheap', model: 'cheap-model', group_costs: [quote(0.3), quote(1.2, 2)], cost_per_million_tokens: 9, avg_output_tps: 200, tps_sample_count: 50, intelligence_index: 40 }),
-  point({ key: 'smart', model: 'smart-model', reasoning_effort: 'high', group_costs: [quote(6)], cost_per_million_tokens: 3, avg_output_tps: 40, tps_sample_count: 50, intelligence_index: 70 }),
+  point({ key: 'smart', model: 'smart-model', score_reasoning_effort: 'persistent', group_costs: [quote(6)], cost_per_million_tokens: 3, avg_output_tps: 40, tps_sample_count: 50, intelligence_index: 70 }),
   point({ key: 'bad', model: 'bad-model', group_costs: [quote(8)], cost_per_million_tokens: 0.01, avg_output_tps: 30, tps_sample_count: 50, intelligence_index: 45 }),
   point({ key: 'speed-only', model: 'speed-only', cost_per_million_tokens: 0.001, avg_output_tps: 120, tps_sample_count: 9, intelligence_index: 60 })
 ]
@@ -64,8 +64,8 @@ const response = (overrides: Partial<ModelFrontierResponse> = {}): ModelFrontier
   generated_at: '2026-12-06T00:00:00Z',
   recent_sample_limit: 50,
   cost_mix_percent: { input: 30, output: 10, cache_read: 55, cache_write: 5 },
-  min_requests: 5,
-  min_tps_samples: 5,
+  min_requests: 1,
+  min_tps_samples: 1,
   source: { provider: 'artificial_analysis', configured: true, model_count: 300, attribution_url: 'https://artificialanalysis.ai/', intelligence_index_version: '5' },
   points,
   ...overrides
@@ -81,7 +81,7 @@ describe('ModelFrontierChart', () => {
       { x: 0.3, y: 40 },
       { x: 6, y: 70 }
     ])
-    expect(wrapper.get('[data-testid="model-frontier-list"]').text()).toContain('cheap-model → smart-model (high)')
+    expect(wrapper.get('[data-testid="model-frontier-list"]').text()).toContain('cheap-model → smart-model (persistent)')
   })
 
   it('replots the cost frontier for the selected user group', async () => {

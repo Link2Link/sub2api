@@ -670,6 +670,7 @@ func TestOpenAIModelSupportsUltrafast(t *testing.T) {
 	for _, model := range []string{
 		"gpt-6-astra", "gpt-6", "GPT-6-Astra", "openai/gpt-6-astra",
 		"gpt-6.1-sol", "gpt-6.1-sol-high", "openai/gpt-6.1-sol", "gpt-6.1-sol-openai-compact",
+		"gpt-6.3-astra", "gpt-6.3-astra-high", "openai/gpt-6.3-astra", "gpt-6.3-astra-openai-compact",
 	} {
 		require.True(t, openAIModelSupportsUltrafast(model), model)
 	}
@@ -691,6 +692,7 @@ func TestOpenAIAccountServiceTier(t *testing.T) {
 		{"standard overrides group and client", "default", supported, "default"},
 		{"fast overrides ultrafast group", "priority", supported, "priority"},
 		{"ultrafast supported", "ultrafast", supported, "ultrafast"},
+		{"ultrafast supported on gpt-6.3-astra", "ultrafast", "gpt-6.3-astra", "ultrafast"},
 		{"ultrafast unsupported model", "ultrafast", "gpt-5.6-sol", "priority"},
 		{"ultrafast without subscription grant", "ultrafast", "gpt-6.2-astra", "priority"},
 	} {
@@ -701,7 +703,12 @@ func TestOpenAIAccountServiceTier(t *testing.T) {
 				require.Equal(t, tc.want, openAIForcedServiceTier(context.Background(), account, tc.model))
 			}
 			svc := newOpenAIGatewayServiceWithSettings(t, DefaultOpenAIFastPolicySettings())
-			for _, body := range [][]byte{[]byte(`{"type":"response.create"}`), []byte(`{"type":"response.create","service_tier":"flex"}`)} {
+			for _, body := range [][]byte{
+				[]byte(`{"type":"response.create"}`),
+				[]byte(`{"type":"response.create","service_tier":"flex"}`),
+				[]byte(`{"type":"response.create","service_tier":"fast"}`),
+				[]byte(`{"type":"response.create","service_tier":"priority"}`),
+			} {
 				out, err := svc.applyOpenAIFastPolicyToBody(ctx, account, tc.model, body)
 				require.NoError(t, err)
 				require.Equal(t, tc.want, gjson.GetBytes(out, "service_tier").String())

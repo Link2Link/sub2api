@@ -414,7 +414,7 @@ export default {
     tpsHeaderHint: 'End-to-end weighted output speed (total output tokens ÷ total duration, in tok/s, including first-token wait)',
     modelFrontier: {
       title: 'Model Benchmark (site-wide)',
-      description: 'Scores and speed use site-wide samples. Artificial Analysis scores are matched by model and reasoning effort. Speed averages the latest {n} valid requests per model.',
+      description: 'Scores use the highest reasoning effort available for each model in Artificial Analysis. Cost and speed aggregate all site-wide request efforts. Speed averages the latest {n} valid requests per model.',
       windows: { '1d': 'Last 24h', '7d': 'Last 7 days', '30d': 'Last 30 days' },
       configButton: 'Data source',
       costTitle: 'Cost vs Intelligence',
@@ -439,6 +439,7 @@ export default {
       matchTypes: {
         exact: 'Exact (model and reasoning effort)',
         approx: 'Approximate (nearest benchmarked effort)',
+        highest: 'Highest AA reasoning effort',
         alias: 'Admin alias',
         manual: 'Admin manual score'
       },
@@ -452,7 +453,7 @@ export default {
       notConfiguredAdmin: 'Artificial Analysis is not configured. Click "Data source" to add a (free) API key, or score models manually with alias rules.',
       notConfiguredUser: 'The administrator has not configured a model intelligence data source yet.',
       noScores: 'No intelligence scores available',
-      noCostData: 'No comparable models for this group or window (requires a score, an available token price, and at least {n} requests)',
+      noCostData: 'No comparable models for this group or window (requires a score and an available token price)',
       noSpeedData: 'No plottable models in this window (speed needs at least {n} valid TPS samples and a matched intelligence score)',
       loadFailed: 'Failed to load model benchmark',
       lastFetchFailed: 'Last Artificial Analysis fetch failed: {error}',
@@ -476,7 +477,7 @@ export default {
         aliases: 'Alias / manual score rules',
         aliasHintFormat: "One rule per line: model[{'@'}effort] => target. Model supports * wildcards, # starts a comment, first match wins.",
         aliasHintTarget: 'Target: an AA slug or full name (pins that entry), an AA base name (effort picked automatically), a number (manual score) or - (exclude).',
-        aliasHintEffort: 'Effort: none / minimal / low / medium / high / xhigh / max; omit or * for any; default means the request declared no effort.',
+        aliasHintEffort: 'Effort: none / minimal / low / medium / high / xhigh / max / ultra / persistent; omit or * for any; default means the request declared no effort.',
         unmatchedPick: 'Click an unmatched model to add a rule:',
         refreshNow: 'Fetch now',
         saved: 'Configuration saved',
