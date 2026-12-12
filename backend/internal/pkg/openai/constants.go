@@ -95,7 +95,8 @@ var instructionsGPT6Sol string
 //go:embed instructions_gpt6_luna.txt
 var instructionsGPT6Luna string
 
-// GPT-6.3 Astra descriptor from the 2026-12-12 Codex models response, client 0.177.1.
+// CodexGPT63AstraMetadata is the official descriptor synced from openai/codex
+// rust-v0.177.3, codex-rs/models-manager/models.json.
 //
 //go:embed codex_gpt63_astra.json
 var CodexGPT63AstraMetadata []byte
@@ -183,8 +184,8 @@ func CanonicalizeOpenAIModelAliasSpelling(model string) string {
 }
 
 // CodexBaseInstructionsForModel returns the bundled official Codex base prompt
-// matching the model family (synced from openai/codex rust-v0.172.0):
-//   - gpt-6.3-astra -> GPT-6.3 Astra instructions_template
+// matching the model family (synced from openai/codex rust-v0.177.3 / rust-v0.172.0):
+//   - gpt-6.3-astra -> GPT-6.3 instructions_template
 //   - gpt-6.2-sol / gpt-6.2-astra -> GPT-6.2 instructions_template
 //   - gpt-6.1-sol / gpt-6.1-terra -> GPT-6.1 instructions_template
 //   - gpt-6-sol / gpt-6-luna -> GPT-6 Sol / Luna prompt
@@ -260,21 +261,42 @@ func IsGPT6SolOrLunaModelSpelling(model string) bool {
 	return false
 }
 
-// GPT63ModelID returns the published model ID for local effort and compact
-// spellings. Keep disabled effort suffixes identifiable for request validation.
+// GPT63ModelID returns the published model ID for dated snapshots and local
+// effort/compact spellings. Keep disabled effort suffixes identifiable for
+// request validation. Codex CLI UI aliases ("ultra", "persistent") are
+// intentionally excluded from raw API model/effort spellings because Codex
+// resolves them client-side.
 func GPT63ModelID(model string) string {
 	canonical := CanonicalizeOpenAIModelAliasSpelling(model)
-	const base = "gpt-6.3-astra"
-	if canonical == base {
-		return base
+	if canonical == "gpt-6.3-astra" {
+		return "gpt-6.3-astra"
 	}
-	if suffix, ok := strings.CutPrefix(canonical, base+"-"); ok {
+	suffix, ok := strings.CutPrefix(canonical, "gpt-6.3-astra-")
+	if ok {
 		switch suffix {
 		case "none", "minimal", "low", "medium", "high", "xhigh", "max", "openai-compact":
-			return base
+			return "gpt-6.3-astra"
+		}
+		if isGPT6DateSuffix(suffix) {
+			return "gpt-6.3-astra"
 		}
 	}
 	return ""
+}
+
+func isGPT6DateSuffix(suffix string) bool {
+	if len(suffix) != 10 || suffix[4] != '-' || suffix[7] != '-' {
+		return false
+	}
+	for i := 0; i < len(suffix); i++ {
+		if i == 4 || i == 7 {
+			continue
+		}
+		if suffix[i] < '0' || suffix[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // GPT62ModelID returns the published model ID for local effort and compact
