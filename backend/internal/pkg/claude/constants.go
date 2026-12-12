@@ -113,6 +113,17 @@ func FullClaudeCodeMimicryBetas() []string {
 	}
 }
 
+// 默认的 Anthropic JS SDK (Stainless) 指纹基线，与近期真实 Claude Code CLI 对齐。
+// DefaultHeaders 与 identity_service.defaultFingerprint 共同引用，避免两处漂移。
+const (
+	DefaultStainlessLang           = "js"
+	DefaultStainlessPackageVersion = "0.129.0"
+	DefaultStainlessOS             = "Linux"
+	DefaultStainlessArch           = "x64"
+	DefaultStainlessRuntime        = "node"
+	DefaultStainlessRuntimeVersion = "v24.22.3"
+)
+
 // DefaultHeaders 是 Claude Code 客户端默认请求头。
 // 每次调用现构造：User-Agent 走 DefaultUserAgent()（运行期可变版本号），
 // 不再在包 init 时固化。同一次请求内应只取一次 UA 字符串并在出站头与
@@ -123,12 +134,12 @@ func DefaultHeaders() map[string]string {
 		// that Claude Code-scoped OAuth credentials are rejected as "non-CLI" usage.
 		// 版本参考：对齐 Parrot (src/transform/cc_mimicry.py:49) 的 CLI_USER_AGENT。
 		"User-Agent":                                DefaultUserAgent(),
-		"X-Stainless-Lang":                          "js",
-		"X-Stainless-Package-Version":               "0.94.0",
-		"X-Stainless-OS":                            "Linux",
-		"X-Stainless-Arch":                          "arm64",
-		"X-Stainless-Runtime":                       "node",
-		"X-Stainless-Runtime-Version":               "v24.3.0",
+		"X-Stainless-Lang":                          DefaultStainlessLang,
+		"X-Stainless-Package-Version":               DefaultStainlessPackageVersion,
+		"X-Stainless-OS":                            DefaultStainlessOS,
+		"X-Stainless-Arch":                          DefaultStainlessArch,
+		"X-Stainless-Runtime":                       DefaultStainlessRuntime,
+		"X-Stainless-Runtime-Version":               DefaultStainlessRuntimeVersion,
 		"X-Stainless-Retry-Count":                   "0",
 		"X-Stainless-Timeout":                       "600",
 		"X-App":                                     "cli",

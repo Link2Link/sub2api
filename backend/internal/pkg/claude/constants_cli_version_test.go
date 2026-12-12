@@ -32,6 +32,14 @@ func TestCLICurrentVersionMatchesDefaultUserAgent(t *testing.T) {
 	}
 	require.Equal(t, CLICurrentVersion, version,
 		"DefaultHeaders User-Agent version must match CLICurrentVersion")
+
+	headers := DefaultHeaders()
+	require.Equal(t, DefaultStainlessLang, headers["X-Stainless-Lang"])
+	require.Equal(t, DefaultStainlessPackageVersion, headers["X-Stainless-Package-Version"])
+	require.Equal(t, DefaultStainlessOS, headers["X-Stainless-OS"])
+	require.Equal(t, DefaultStainlessArch, headers["X-Stainless-Arch"])
+	require.Equal(t, DefaultStainlessRuntime, headers["X-Stainless-Runtime"])
+	require.Equal(t, DefaultStainlessRuntimeVersion, headers["X-Stainless-Runtime-Version"])
 }
 
 // TestCLICurrentVersionSatisfiesFable51Gate 锁定伪装版本不低于 claude-fable-5-1

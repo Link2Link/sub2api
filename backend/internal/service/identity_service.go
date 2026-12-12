@@ -32,6 +32,10 @@ var (
 	// claudeCLIUAVersionPrefixRegex 匹配 claude-cli UA 开头的 "claude-cli/x.y.z" 版本号段，
 	// 供版本下限抬升时就地替换版本号使用；UA 其余部分（括号内的真实客户端形态等）原样保留。
 	claudeCLIUAVersionPrefixRegex = regexp.MustCompile(`(?i)^(claude-cli)/\d+\.\d+\.\d+`)
+
+	// stainlessPackageVersionRegex 严格校验三段 semver 的 X-Stainless-Package-Version，
+	// 拒绝带 -local / -dev 后缀或畸形字符串写入持久指纹。
+	stainlessPackageVersionRegex = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)$`)
 )
 
 const (
@@ -43,6 +47,9 @@ const (
 	// 版本（claude.CLIVersion()）允许的最大超前量。给足两个大版本的升级
 	// 窗口，同时挡掉 999 这类哨兵版本号。
 	maxClaudeCLIMajorVersionSkew = 2
+	// maxStainlessPackageMajorVersion 限制 X-Stainless-Package-Version 主版本号上限，
+	// 挡掉 999.0.0 这类哨兵版本毒化账号级指纹。
+	maxStainlessPackageMajorVersion = 10
 )
 
 // isAcceptableFingerprintUserAgent 判断 User-Agent 是否可作为账号级持久身份写入缓存。
@@ -123,12 +130,12 @@ func floorClaudeCLIUserAgentVersion(ua string) (string, bool) {
 func defaultFingerprint() Fingerprint {
 	return Fingerprint{
 		UserAgent:               claude.DefaultUserAgent(),
-		StainlessLang:           "js",
-		StainlessPackageVersion: "0.94.0",
-		StainlessOS:             "Linux",
-		StainlessArch:           "arm64",
-		StainlessRuntime:        "node",
-		StainlessRuntimeVersion: "v24.3.0",
+		StainlessLang:           claude.DefaultStainlessLang,
+		StainlessPackageVersion: claude.DefaultStainlessPackageVersion,
+		StainlessOS:             claude.DefaultStainlessOS,
+		StainlessArch:           claude.DefaultStainlessArch,
+		StainlessRuntime:        claude.DefaultStainlessRuntime,
+		StainlessRuntimeVersion: claude.DefaultStainlessRuntimeVersion,
 	}
 }
 
@@ -210,6 +217,20 @@ func (s *IdentityService) GetOrCreateFingerprint(ctx context.Context, accountID 
 				mergeHeadersIntoFingerprint(cached, headers)
 				needWrite = true
 				logger.LegacyPrintf("service.identity", "Updated fingerprint for account %d: %s (merge update)", accountID, clientUA)
+			} else if uaAcceptable && sameProduct(clientUA, cached.UserAgent) {
+				// 放宽 X-Stainless-* 升级条件：当缓存的 UA 已被默认基线/版本下限抬升，
+				// 而 X-Stainless-* 仍停留在旧默认值（如 0.94.0）时，只要同产品合法客户端
+				// 携带了更新的 X-Stainless-Package-Version，就地升级 X-Stainless-*，
+				// 同时保持 cached.UserAgent 只升不降。
+				incomingPkgVer := strings.TrimSpace(headers.Get("X-Stainless-Package-Version"))
+				if isNewerStainlessPackageVersion(incomingPkgVer, cached.StainlessPackageVersion) {
+					prevPkgVer := cached.StainlessPackageVersion
+					mergeStainlessHeadersIntoFingerprint(cached, headers)
+					needWrite = true
+					logger.LegacyPrintf("service.identity",
+						"Updated stainless fingerprint headers for account %d: %s -> %s",
+						accountID, prevPkgVer, cached.StainlessPackageVersion)
+				}
 			}
 
 		}
@@ -281,7 +302,11 @@ func (s *IdentityService) createFingerprintFromHeaders(headers http.Header) *Fin
 	// 获取x-stainless-*头，如果没有则使用默认值
 	df := defaultFingerprint()
 	fp.StainlessLang = getHeaderOrDefault(headers, "X-Stainless-Lang", df.StainlessLang)
-	fp.StainlessPackageVersion = getHeaderOrDefault(headers, "X-Stainless-Package-Version", df.StainlessPackageVersion)
+	if pkgVer := strings.TrimSpace(headers.Get("X-Stainless-Package-Version")); isAcceptableStainlessPackageVersion(pkgVer) {
+		fp.StainlessPackageVersion = pkgVer
+	} else {
+		fp.StainlessPackageVersion = df.StainlessPackageVersion
+	}
 	fp.StainlessOS = getHeaderOrDefault(headers, "X-Stainless-OS", df.StainlessOS)
 	fp.StainlessArch = getHeaderOrDefault(headers, "X-Stainless-Arch", df.StainlessArch)
 	fp.StainlessRuntime = getHeaderOrDefault(headers, "X-Stainless-Runtime", df.StainlessRuntime)
@@ -299,9 +324,15 @@ func mergeHeadersIntoFingerprint(fp *Fingerprint, headers http.Header) {
 	if ua := headers.Get("User-Agent"); ua != "" {
 		fp.UserAgent = ua
 	}
-	// X-Stainless-* 头：仅在请求中实际携带时才更新，否则保留缓存值
+	mergeStainlessHeadersIntoFingerprint(fp, headers)
+}
+
+// mergeStainlessHeadersIntoFingerprint 仅合并请求中携带的 X-Stainless-* 字段，不动 UserAgent。
+func mergeStainlessHeadersIntoFingerprint(fp *Fingerprint, headers http.Header) {
 	mergeHeader(headers, "X-Stainless-Lang", &fp.StainlessLang)
-	mergeHeader(headers, "X-Stainless-Package-Version", &fp.StainlessPackageVersion)
+	if pkgVer := strings.TrimSpace(headers.Get("X-Stainless-Package-Version")); isAcceptableStainlessPackageVersion(pkgVer) {
+		fp.StainlessPackageVersion = pkgVer
+	}
 	mergeHeader(headers, "X-Stainless-OS", &fp.StainlessOS)
 	mergeHeader(headers, "X-Stainless-Arch", &fp.StainlessArch)
 	mergeHeader(headers, "X-Stainless-Runtime", &fp.StainlessRuntime)
@@ -554,6 +585,54 @@ func extractProduct(ua string) string {
 		return strings.ToLower(ua[:idx])
 	}
 	return ""
+}
+
+// sameProduct 判断两个 User-Agent 是否属于同一产品（均非空且忽略大小写一致）。
+func sameProduct(a, b string) bool {
+	pa := extractProduct(a)
+	return pa != "" && pa == extractProduct(b)
+}
+
+func parseStainlessPackageVersion(raw string) (major, minor, patch int, ok bool) {
+	matches := stainlessPackageVersionRegex.FindStringSubmatch(strings.TrimSpace(raw))
+	if len(matches) != 4 {
+		return 0, 0, 0, false
+	}
+	major, err1 := strconv.Atoi(matches[1])
+	minor, err2 := strconv.Atoi(matches[2])
+	patch, err3 := strconv.Atoi(matches[3])
+	if err1 != nil || err2 != nil || err3 != nil {
+		return 0, 0, 0, false
+	}
+	if major > maxStainlessPackageMajorVersion {
+		return 0, 0, 0, false
+	}
+	return major, minor, patch, true
+}
+
+func isAcceptableStainlessPackageVersion(raw string) bool {
+	_, _, _, ok := parseStainlessPackageVersion(raw)
+	return ok
+}
+
+// isNewerStainlessPackageVersion 判断请求携带的 X-Stainless-Package-Version 是否严格高于缓存值。
+// 若缓存为空或不可解析，任意合法的 incoming 版本均视为更新。
+func isNewerStainlessPackageVersion(incoming, cached string) bool {
+	newMajor, newMinor, newPatch, newOK := parseStainlessPackageVersion(incoming)
+	if !newOK {
+		return false
+	}
+	cachedMajor, cachedMinor, cachedPatch, cachedOK := parseStainlessPackageVersion(cached)
+	if !cachedOK {
+		return true
+	}
+	if newMajor != cachedMajor {
+		return newMajor > cachedMajor
+	}
+	if newMinor != cachedMinor {
+		return newMinor > cachedMinor
+	}
+	return newPatch > cachedPatch
 }
 
 // isNewerVersion 比较版本号，判断newUA是否比cachedUA更新
