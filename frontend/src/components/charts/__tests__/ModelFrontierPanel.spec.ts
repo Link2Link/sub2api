@@ -64,8 +64,11 @@ const response = (overrides: Partial<ModelFrontierResponse> = {}): ModelFrontier
   generated_at: '2026-12-06T00:00:00Z',
   recent_sample_limit: 50,
   cost_mix_percent: { input: 30, output: 10, cache_read: 55, cache_write: 5 },
-  min_requests: 1,
-  min_tps_samples: 1,
+  min_requests: 50,
+  min_tps_samples: 5,
+  decay_half_life_hours: 72,
+  min_decayed_requests: 25,
+  max_idle_days: 7,
   source: { provider: 'artificial_analysis', configured: true, model_count: 300, attribution_url: 'https://artificialanalysis.ai/', intelligence_index_version: '5' },
   points,
   ...overrides
@@ -128,6 +131,10 @@ describe('ModelFrontierPanel', () => {
     expect(adminGetModelFrontier).not.toHaveBeenCalled()
     expect(wrapper.find('[data-testid="model-frontier-config"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-testid^="model-frontier-chart-"]')).toHaveLength(2)
+    expect(wrapper.text()).toContain('"minRequests":50')
+    expect(wrapper.text()).toContain('"halfLifeDays":3')
+    expect(wrapper.text()).toContain('"minDecayed":25')
+    expect(wrapper.text()).toContain('"maxIdleDays":7')
 
     await wrapper.get('[data-testid="model-frontier-window-30d"]').trigger('click')
     await flushPromises()

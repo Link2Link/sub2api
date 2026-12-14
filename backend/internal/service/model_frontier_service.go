@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"sort"
@@ -28,7 +29,8 @@ import (
 //   - 成本坐标按统一 token 配比和模型标准价计算，窗口实付均价保留作参考；
 //   - 速度 = 全站最近 50 次有效请求的端到端输出 TPS 均值；
 //   - 统计查询按 (请求模型, 实际转发推理强度) 分桶，服务层再将同一模型的所有档位合并；
-//   - 智能分固定取该模型在 AA 目录中可见的最高推理档位。
+//   - 智能分固定取该模型在 AA 目录中可见的最高推理档位；
+//   - 绘图门槛与遗忘机制：合并后窗口内调用次数至少 50 次，且按 3 天半衰期衰减后的有效请求量 >= 25、最近 7 天内有调用才纳入绘图。
 // 缓存仅存全站样本；当前用户的分组报价在读取快照副本后计算。用户端隐藏请求量和费用总额。
 
 const (
@@ -46,13 +48,16 @@ const (
 	artificialAnalysisRetryEvery     = time.Hour
 	artificialAnalysisReloadEvery    = 10 * time.Minute
 
-	modelFrontierCacheTTL       = 10 * time.Minute
-	modelFrontierBuildTimeout   = 90 * time.Second
-	ModelFrontierRecentSamples  = 50
-	ModelFrontierMinRequests    = 1
-	ModelFrontierMinTPSSamples  = 1
-	modelFrontierDefaultWindow  = "7d"
-	modelFrontierMaxAliasLength = 64 << 10
+	modelFrontierCacheTTL           = 10 * time.Minute
+	modelFrontierBuildTimeout       = 90 * time.Second
+	ModelFrontierRecentSamples      = 50
+	ModelFrontierMinRequests        = 50
+	ModelFrontierMinTPSSamples      = 5
+	ModelFrontierDecayHalfLife      = 72 * time.Hour
+	ModelFrontierMinDecayedRequests = 25.0
+	ModelFrontierMaxIdle            = 7 * 24 * time.Hour
+	modelFrontierDefaultWindow      = "7d"
+	modelFrontierMaxAliasLength     = 64 << 10
 )
 
 var modelFrontierWindows = map[string]time.Duration{
@@ -108,10 +113,12 @@ type ModelFrontierPoint struct {
 	Models               []string            `json:"models,omitempty"`
 	ReasoningEffort      string              `json:"reasoning_effort"` // 聚合点不再绑定单一实际请求档位
 	ScoreReasoningEffort string              `json:"score_reasoning_effort,omitempty"`
-	Requests             int64               `json:"requests,omitempty"`      // 仅管理端
-	BilledTokens         int64               `json:"billed_tokens,omitempty"` // 仅管理端
-	ActualCost           float64             `json:"actual_cost,omitempty"`   // 仅管理端
-	CostPerMillion       *float64            `json:"cost_per_million_tokens"` // observed user-paid cost
+	Requests             int64               `json:"requests,omitempty"`         // 仅管理端
+	DecayedRequests      float64             `json:"decayed_requests,omitempty"` // 仅管理端（时间衰减后的有效调用次数）
+	LastUsedAt           *time.Time          `json:"last_used_at,omitempty"`     // 仅管理端
+	BilledTokens         int64               `json:"billed_tokens,omitempty"`    // 仅管理端
+	ActualCost           float64             `json:"actual_cost,omitempty"`      // 仅管理端
+	CostPerMillion       *float64            `json:"cost_per_million_tokens"`    // observed user-paid cost
 	GroupCosts           []frontierGroupCost `json:"group_costs,omitempty"`
 	seenGroups           map[int64]bool
 	costEligible         bool
@@ -136,18 +143,21 @@ type ModelFrontierUnmatched struct {
 
 // ModelFrontierResponse 是模型评测接口返回体。
 type ModelFrontierResponse struct {
-	Window            string                    `json:"window"`
-	StartTime         time.Time                 `json:"start_time"`
-	EndTime           time.Time                 `json:"end_time"`
-	GeneratedAt       time.Time                 `json:"generated_at"`
-	RecentSampleLimit int                       `json:"recent_sample_limit"`
-	CostMix           frontierCostMix           `json:"cost_mix_percent"`
-	MinRequests       int                       `json:"min_requests"`
-	MinTPSSamples     int                       `json:"min_tps_samples"`
-	Source            ModelFrontierSourceStatus `json:"source"`
-	Points            []ModelFrontierPoint      `json:"points"`
-	Unmatched         []ModelFrontierUnmatched  `json:"unmatched,omitempty"`
-	AliasErrors       []string                  `json:"alias_errors,omitempty"`
+	Window             string                    `json:"window"`
+	StartTime          time.Time                 `json:"start_time"`
+	EndTime            time.Time                 `json:"end_time"`
+	GeneratedAt        time.Time                 `json:"generated_at"`
+	RecentSampleLimit  int                       `json:"recent_sample_limit"`
+	CostMix            frontierCostMix           `json:"cost_mix_percent"`
+	MinRequests        int                       `json:"min_requests"`
+	MinTPSSamples      int                       `json:"min_tps_samples"`
+	DecayHalfLifeHours int                       `json:"decay_half_life_hours"`
+	MinDecayedRequests float64                   `json:"min_decayed_requests"`
+	MaxIdleDays        int                       `json:"max_idle_days"`
+	Source             ModelFrontierSourceStatus `json:"source"`
+	Points             []ModelFrontierPoint      `json:"points"`
+	Unmatched          []ModelFrontierUnmatched  `json:"unmatched,omitempty"`
+	AliasErrors        []string                  `json:"alias_errors,omitempty"`
 }
 
 // ModelFrontierConfigView 是管理端配置视图（不回显 API Key）。
@@ -668,10 +678,28 @@ func (s *ModelFrontierService) GetFrontier(ctx context.Context, window string, a
 
 type frontierPointAccumulator struct {
 	point          ModelFrontierPoint
+	keys           []usagestats.ModelEffortKey
 	modelWeights   map[string]int64
 	seenGroups     map[int64]bool
 	billedRequests int64
 	tpsWeighted    float64
+}
+
+// isFrontierPointEligible 判断合并后的模型点是否满足绘图门槛与遗忘条件：
+//  1. 窗口内累计调用次数 >= ModelFrontierMinRequests (50)；
+//  2. 最近一次调用距今不超过 ModelFrontierMaxIdle (7 天)；
+//  3. 按半衰期 ModelFrontierDecayHalfLife (3 天) 衰减后的有效请求量 >= ModelFrontierMinDecayedRequests (25)。
+func isFrontierPointEligible(requests int64, decayedRequests float64, lastUsedAt *time.Time, now time.Time) bool {
+	if requests < ModelFrontierMinRequests {
+		return false
+	}
+	if lastUsedAt != nil && now.Sub(*lastUsedAt) > ModelFrontierMaxIdle {
+		return false
+	}
+	if math.IsNaN(decayedRequests) || decayedRequests < ModelFrontierMinDecayedRequests {
+		return false
+	}
+	return true
 }
 
 // buildFrontier 返回快照及其对应的缓存代次。代次在目录就绪后读取：同步拉取引起的失效已包含在内，
@@ -693,25 +721,24 @@ func (s *ModelFrontierService) buildFrontier(ctx context.Context, window string)
 	}
 
 	resp := &ModelFrontierResponse{
-		Window:            window,
-		StartTime:         start,
-		EndTime:           now,
-		GeneratedAt:       now,
-		RecentSampleLimit: ModelFrontierRecentSamples,
-		MinRequests:       ModelFrontierMinRequests,
-		CostMix:           standardFrontierMix(),
-		MinTPSSamples:     ModelFrontierMinTPSSamples,
-		Source:            s.sourceStatus(cfg, catalog),
-		Points:            []ModelFrontierPoint{},
-		AliasErrors:       aliasErrs,
+		Window:             window,
+		StartTime:          start,
+		EndTime:            now,
+		GeneratedAt:        now,
+		RecentSampleLimit:  ModelFrontierRecentSamples,
+		MinRequests:        ModelFrontierMinRequests,
+		CostMix:            standardFrontierMix(),
+		MinTPSSamples:      ModelFrontierMinTPSSamples,
+		DecayHalfLifeHours: int(ModelFrontierDecayHalfLife / time.Hour),
+		MinDecayedRequests: ModelFrontierMinDecayedRequests,
+		MaxIdleDays:        int(ModelFrontierMaxIdle / (24 * time.Hour)),
+		Source:             s.sourceStatus(cfg, catalog),
+		Points:             []ModelFrontierPoint{},
+		AliasErrors:        aliasErrs,
 	}
 
-	type matchedStat struct {
-		stat  usagestats.ModelFrontierCostStat
-		match frontierScoreMatch
-	}
-	matched := make([]matchedStat, 0, len(costStats))
-	keys := make([]usagestats.ModelEffortKey, 0, len(costStats))
+	accs := make(map[string]*frontierPointAccumulator)
+	order := make([]string, 0)
 	for _, stat := range costStats {
 		m := matchFrontierHighestScore(catalog.index, rules, stat.Model, stat.ReasoningEffort)
 		if m.excluded {
@@ -726,8 +753,60 @@ func (s *ModelFrontierService) buildFrontier(ctx context.Context, window string)
 			})
 			continue
 		}
-		matched = append(matched, matchedStat{stat: stat, match: m})
-		keys = append(keys, stat.ModelEffortKey)
+		key := frontierPointKey(m, stat)
+		acc := accs[key]
+		if acc == nil {
+			acc = &frontierPointAccumulator{
+				point: ModelFrontierPoint{
+					Key:       key,
+					MatchType: m.matchType,
+				},
+				modelWeights: make(map[string]int64),
+				seenGroups:   make(map[int64]bool),
+			}
+			if v := m.variant; v != nil {
+				acc.point.Intelligence = v.model.Intelligence
+				acc.point.ScoreSource = "artificial_analysis"
+				acc.point.ScoreReasoningEffort = aaVariantEffortLabel(v)
+				acc.point.AAName = v.model.Name
+				acc.point.AASlug = v.model.Slug
+				acc.point.Creator = v.model.Creator
+				acc.point.CreatorColor = v.model.CreatorColor
+			} else if m.manualScore != nil {
+				acc.point.Intelligence = *m.manualScore
+				acc.point.ScoreSource = "manual"
+			}
+			accs[key] = acc
+			order = append(order, key)
+		}
+		for _, gid := range stat.GroupIDs {
+			acc.seenGroups[gid] = true
+		}
+		acc.keys = append(acc.keys, stat.ModelEffortKey)
+		acc.point.Requests += stat.Requests
+		acc.point.DecayedRequests += stat.DecayedRequests
+		if stat.LastUsedAt != nil {
+			t := stat.LastUsedAt.UTC()
+			if acc.point.LastUsedAt == nil || t.After(*acc.point.LastUsedAt) {
+				acc.point.LastUsedAt = &t
+			}
+		}
+		acc.modelWeights[stat.Model] += stat.Requests
+		acc.billedRequests += stat.BilledRequests
+		acc.point.BilledTokens += stat.BilledTokens
+		acc.point.ActualCost += stat.ActualCost
+		acc.point.MatchType = mergeFrontierMatchType(acc.point.MatchType, m.matchType)
+	}
+
+	eligible := make([]*frontierPointAccumulator, 0, len(order))
+	keys := make([]usagestats.ModelEffortKey, 0)
+	for _, key := range order {
+		acc := accs[key]
+		if !isFrontierPointEligible(acc.point.Requests, acc.point.DecayedRequests, acc.point.LastUsedAt, now) {
+			continue
+		}
+		eligible = append(eligible, acc)
+		keys = append(keys, acc.keys...)
 	}
 
 	tpsByKey := make(map[usagestats.ModelEffortKey]usagestats.ModelFrontierTPSStat, len(keys))
@@ -741,66 +820,29 @@ func (s *ModelFrontierService) buildFrontier(ctx context.Context, window string)
 		}
 	}
 
-	accs := make(map[string]*frontierPointAccumulator)
-	order := make([]string, 0)
-	for _, item := range matched {
-		key := frontierPointKey(item.match, item.stat)
-		acc := accs[key]
-		if acc == nil {
-			acc = &frontierPointAccumulator{
-				point: ModelFrontierPoint{
-					Key:       key,
-					MatchType: item.match.matchType,
-				},
-				modelWeights: make(map[string]int64),
-				seenGroups:   make(map[int64]bool),
-			}
-			if v := item.match.variant; v != nil {
-				acc.point.Intelligence = v.model.Intelligence
-				acc.point.ScoreSource = "artificial_analysis"
-				acc.point.ScoreReasoningEffort = aaVariantEffortLabel(v)
-				acc.point.AAName = v.model.Name
-				acc.point.AASlug = v.model.Slug
-				acc.point.Creator = v.model.Creator
-				acc.point.CreatorColor = v.model.CreatorColor
-			} else if item.match.manualScore != nil {
-				acc.point.Intelligence = *item.match.manualScore
-				acc.point.ScoreSource = "manual"
-			}
-			accs[key] = acc
-			order = append(order, key)
-		}
-		for _, gid := range item.stat.GroupIDs {
-			acc.seenGroups[gid] = true
-		}
-		acc.point.Requests += item.stat.Requests
-		acc.modelWeights[item.stat.Model] += item.stat.Requests
-		acc.billedRequests += item.stat.BilledRequests
-		acc.point.BilledTokens += item.stat.BilledTokens
-		acc.point.ActualCost += item.stat.ActualCost
-		acc.point.MatchType = mergeFrontierMatchType(acc.point.MatchType, item.match.matchType)
-		if tps, ok := tpsByKey[item.stat.ModelEffortKey]; ok && tps.AvgOutputTPS != nil && tps.SampleCount > 0 {
-			acc.point.TPSSampleCount += tps.SampleCount
-			acc.tpsWeighted += *tps.AvgOutputTPS * float64(tps.SampleCount)
-		}
-	}
-
-	for _, key := range order {
-		acc := accs[key]
+	for _, acc := range eligible {
 		p := acc.point
 		p.Model, p.Models = primaryFrontierModel(acc.modelWeights)
 		p.seenGroups = acc.seenGroups
+		p.costEligible = true
 		if p.BilledTokens > 0 {
 			v := p.ActualCost / float64(p.BilledTokens) * 1e6
 			p.CostPerMillion = &v
 		}
+		seenKey := make(map[usagestats.ModelEffortKey]bool, len(acc.keys))
+		for _, k := range acc.keys {
+			if seenKey[k] {
+				continue
+			}
+			seenKey[k] = true
+			if tps, ok := tpsByKey[k]; ok && tps.AvgOutputTPS != nil && tps.SampleCount > 0 {
+				p.TPSSampleCount += tps.SampleCount
+				acc.tpsWeighted += *tps.AvgOutputTPS * float64(tps.SampleCount)
+			}
+		}
 		if p.TPSSampleCount >= ModelFrontierMinTPSSamples {
 			v := acc.tpsWeighted / float64(p.TPSSampleCount)
 			p.AvgOutputTPS = &v
-		}
-		p.costEligible = p.Requests >= ModelFrontierMinRequests
-		if !p.costEligible && p.AvgOutputTPS == nil {
-			continue
 		}
 		resp.Points = append(resp.Points, p)
 	}
@@ -885,6 +927,8 @@ func presentModelFrontier(src *ModelFrontierResponse, admin bool) *ModelFrontier
 	out.Source.LastAttemptAt = nil
 	for i := range out.Points {
 		out.Points[i].Requests = 0
+		out.Points[i].DecayedRequests = 0
+		out.Points[i].LastUsedAt = nil
 		out.Points[i].BilledTokens = 0
 		out.Points[i].ActualCost = 0
 	}

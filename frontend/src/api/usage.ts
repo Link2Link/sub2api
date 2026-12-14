@@ -384,8 +384,10 @@ export interface ModelFrontierPoint {
   /** 该点使用的 AA 最高推理档位，实际请求档位已聚合 */
   score_reasoning_effort?: string
   reasoning_effort: string
-  /** 以下三项仅管理端返回 */
+  /** 以下五项仅管理端返回 */
   requests?: number
+  decayed_requests?: number
+  last_used_at?: string
   billed_tokens?: number
   actual_cost?: number
   /** 全站用户实际付费 / 计费 token（含缓存）× 1e6；样本不足时为 null */
@@ -431,6 +433,9 @@ export interface ModelFrontierResponse {
   cost_mix_percent: { input: number; output: number; cache_read: number; cache_write: number }
   min_requests: number
   min_tps_samples: number
+  decay_half_life_hours?: number
+  min_decayed_requests?: number
+  max_idle_days?: number
   source: ModelFrontierSourceStatus
   points: ModelFrontierPoint[]
   unmatched?: ModelFrontierUnmatched[]

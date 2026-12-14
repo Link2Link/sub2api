@@ -69,6 +69,7 @@ import {
 import { Scatter } from 'vue-chartjs'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import type { ModelFrontierPoint } from '@/api/usage'
+import { formatDateTime } from '@/utils/format'
 import { computeParetoFrontier } from '@/utils/paretoFrontier'
 
 ChartJS.register(LinearScale, LogarithmicScale, PointElement, LineElement, Tooltip)
@@ -249,9 +250,16 @@ const tooltipLines = (p: ModelFrontierPoint): string[] => {
   }
   lines.push(`${t('usage.modelFrontier.matchType')}: ${matchTypeLabel(p)}`)
   if (props.showAdminDetails && p.requests != null) {
+    const activity =
+      p.decayed_requests != null
+        ? ` (${t('usage.modelFrontier.decayedRequests', { n: p.decayed_requests.toFixed(1) })})`
+        : ''
     lines.push(
-      `${t('usage.modelFrontier.requests')}: ${p.requests.toLocaleString()} · ${t('usage.modelFrontier.actualCost')}: $${(p.actual_cost ?? 0).toFixed(2)}`
+      `${t('usage.modelFrontier.requests')}: ${p.requests.toLocaleString()}${activity} · ${t('usage.modelFrontier.actualCost')}: $${(p.actual_cost ?? 0).toFixed(2)}`
     )
+  }
+  if (props.showAdminDetails && p.last_used_at) {
+    lines.push(`${t('usage.modelFrontier.lastUsedAt')}: ${formatDateTime(p.last_used_at)}`)
   }
   if (frontierKeys.value.has(p.key)) lines.push(`★ ${t('usage.modelFrontier.onFrontier')}`)
   return lines

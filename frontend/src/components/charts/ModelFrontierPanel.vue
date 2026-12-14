@@ -8,7 +8,15 @@
             {{ t('usage.modelFrontier.title') }}
           </h3>
           <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-            {{ t('usage.modelFrontier.description', { n: sampleLimit }) }}
+            {{
+              t('usage.modelFrontier.description', {
+                n: sampleLimit,
+                minRequests,
+                halfLifeDays,
+                minDecayed: minDecayedRequests,
+                maxIdleDays
+              })
+            }}
           </p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
@@ -174,6 +182,11 @@ const windowOptions = computed(() => [
 const points = computed(() => data.value?.points ?? [])
 const unmatched = computed(() => data.value?.unmatched ?? [])
 const sampleLimit = computed(() => data.value?.recent_sample_limit ?? 50)
+const minRequests = computed(() => data.value?.min_requests ?? 50)
+const minTpsSamples = computed(() => data.value?.min_tps_samples ?? 5)
+const halfLifeDays = computed(() => Number(((data.value?.decay_half_life_hours ?? 72) / 24).toFixed(1)))
+const minDecayedRequests = computed(() => data.value?.min_decayed_requests ?? 25)
+const maxIdleDays = computed(() => data.value?.max_idle_days ?? 7)
 
 const hasScoreSource = computed(() => {
   const source = data.value?.source
@@ -207,8 +220,17 @@ const notices = computed<Notice[]>(() => {
 const emptyText = (axis: 'cost' | 'speed') => {
   if (loadError.value) return t('usage.modelFrontier.loadFailed')
   if (data.value && !hasScoreSource.value) return t('usage.modelFrontier.noScores')
-  if (axis === 'cost') return t('usage.modelFrontier.noCostData', { n: data.value?.min_requests ?? 1 })
-  return t('usage.modelFrontier.noSpeedData', { n: data.value?.min_tps_samples ?? 1 })
+  if (axis === 'cost') {
+    return t('usage.modelFrontier.noCostData', {
+      minRequests: minRequests.value,
+      maxIdleDays: maxIdleDays.value
+    })
+  }
+  return t('usage.modelFrontier.noSpeedData', {
+    minRequests: minRequests.value,
+    n: minTpsSamples.value,
+    maxIdleDays: maxIdleDays.value
+  })
 }
 
 let controller: AbortController | null = null

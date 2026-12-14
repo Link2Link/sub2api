@@ -32,11 +32,13 @@ const modelFrontierTextTokenFilter = `(billing_mode = 'token' OR ((billing_mode 
 	AND COALESCE(video_count, 0) = 0
 	AND (input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens) > 0`
 
-// GetModelFrontierCostStats 返回全站（不区分用户）按 (请求模型, 推理强度) 分桶的成本聚合。
+// GetModelFrontierCostStats 返回全站（不区分用户）按 (请求模型, 推理强度) 分桶的成本与活跃度聚合。
 // 计费口径：仅 actual_cost > 0 的行参与 billed_* 与 actual_cost 求和（用户侧实际付费）。
+// 遗忘口径：同时返回最近调用时间 last_used_at 与按半衰期衰减后的有效请求量 decayed_requests。
 func (r *usageLogRepository) GetModelFrontierCostStats(ctx context.Context, startTime, endTime time.Time) (results []usagestats.ModelFrontierCostStat, err error) {
 	modelExpr := resolveModelDimensionExpression(usagestats.ModelSourceRequested)
 	effortExpr := modelFrontierEffortExpr("")
+	halfLifeSeconds := service.ModelFrontierDecayHalfLife.Seconds()
 	query := fmt.Sprintf(`
 		SELECT
 			%s AS model,
@@ -45,7 +47,9 @@ func (r *usageLogRepository) GetModelFrontierCostStats(ctx context.Context, star
 			COUNT(*) FILTER (WHERE actual_cost > 0) AS billed_requests,
 			COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens) FILTER (WHERE actual_cost > 0), 0) AS billed_tokens,
 			COALESCE(SUM(actual_cost) FILTER (WHERE actual_cost > 0), 0) AS actual_cost,
-			ARRAY_AGG(DISTINCT group_id) FILTER (WHERE group_id IS NOT NULL) AS group_ids
+			ARRAY_AGG(DISTINCT group_id) FILTER (WHERE group_id IS NOT NULL) AS group_ids,
+			MAX(created_at) AS last_used_at,
+			COALESCE(SUM(POWER(0.5::double precision, GREATEST(EXTRACT(EPOCH FROM ($2::timestamptz - created_at))::double precision, 0.0) / $3::double precision)), 0) AS decayed_requests
 		FROM usage_logs
 		WHERE created_at >= $1 AND created_at < $2
 			AND %s
@@ -53,7 +57,7 @@ func (r *usageLogRepository) GetModelFrontierCostStats(ctx context.Context, star
 		ORDER BY requests DESC
 	`, modelExpr, effortExpr, modelFrontierTextTokenFilter)
 
-	rows, err := r.sql.QueryContext(ctx, query, startTime, endTime)
+	rows, err := r.sql.QueryContext(ctx, query, startTime, endTime, halfLifeSeconds)
 	if err != nil {
 		return nil, err
 	}
@@ -67,6 +71,7 @@ func (r *usageLogRepository) GetModelFrontierCostStats(ctx context.Context, star
 	results = make([]usagestats.ModelFrontierCostStat, 0)
 	for rows.Next() {
 		var row usagestats.ModelFrontierCostStat
+		var lastUsedAt sql.NullTime
 		if err := rows.Scan(
 			&row.Model,
 			&row.ReasoningEffort,
@@ -75,8 +80,14 @@ func (r *usageLogRepository) GetModelFrontierCostStats(ctx context.Context, star
 			&row.BilledTokens,
 			&row.ActualCost,
 			pq.Array(&row.GroupIDs),
+			&lastUsedAt,
+			&row.DecayedRequests,
 		); err != nil {
 			return nil, err
+		}
+		if lastUsedAt.Valid {
+			t := lastUsedAt.Time.UTC()
+			row.LastUsedAt = &t
 		}
 		results = append(results, row)
 	}
