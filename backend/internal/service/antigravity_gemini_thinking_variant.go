@@ -23,8 +23,16 @@ import (
 // 内置档位清单（antigravityBuiltinTierModels），前提是账号用默认映射，或显式映射把裸名透传
 // （裸名映射到自身）。管理员在显式映射里把裸名固定到某个具体模型时始终优先，不按强度改写。
 
-// geminiThinkingVariantSuffixes 是 Antigravity 模型 id 里的思考档位后缀。
-var geminiThinkingVariantSuffixes = []string{"-extra-low", "-low", "-medium", "-high", "-xhigh", "-tiered"}
+// geminiThinkingTierSuffixes 是 Antigravity/Gemini 模型 ID 上表示思考档位的全部后缀（统一小写）。
+// -extra-low 必须排在 -low 之前，避免把 -extra-low 误截断为 -extra。
+// Antigravity 目录除 -low/-medium/-high/-tiered 外还会登记 -xhigh 等档位（如 gemini-4-neon-xhigh），
+// 判断“是否已带档位后缀”、出站是否叠加 thinkingLevel、以及用量审计识别档位变体都以此为准。
+// 注意：裸名自动解析时的候选档位顺序是另一份列表（见 antigravityTierLadders），
+// 不会因为这里多列了后缀而主动升档。
+var geminiThinkingTierSuffixes = []string{"-extra-low", "-minimal", "-low", "-medium", "-high", "-xhigh", "-max", "-tiered"}
+
+// geminiThinkingVariantSuffixes 指向同一后缀列表，供计费推理强度提取使用。
+var geminiThinkingVariantSuffixes = geminiThinkingTierSuffixes
 
 const (
 	geminiThinkingBudgetLowMax    = 1024
@@ -95,13 +103,22 @@ func neonUpstreamModel(target, level string) string {
 }
 
 // hasGeminiThinkingVariantSuffix 判断模型名是否已经带了思考深度后缀。
+// 已带后缀（包括 -xhigh）的模型名不再参与裸名变体解析，直接走常规映射。
 func hasGeminiThinkingVariantSuffix(model string) bool {
-	for _, suffix := range geminiThinkingVariantSuffixes {
-		if strings.HasSuffix(model, suffix) {
-			return true
+	_, ok := trimGeminiThinkingTierSuffix(model)
+	return ok
+}
+
+// trimGeminiThinkingTierSuffix 去掉 Gemini 模型 ID 末尾的思考档位后缀，返回 (基础模型名, 是否带后缀)。
+// 比较不区分大小写，返回的基础模型名保留原始大小写；去掉后缀后为空的名字不视为档位变体。
+func trimGeminiThinkingTierSuffix(model string) (string, bool) {
+	lower := strings.ToLower(model)
+	for _, suffix := range geminiThinkingTierSuffixes {
+		if strings.HasSuffix(lower, suffix) && len(model) > len(suffix) {
+			return model[:len(model)-len(suffix)], true
 		}
 	}
-	return false
+	return model, false
 }
 
 // thinkingLevelFromEffort 把 none/minimal/low/medium/high/xhigh/max 归一为档位；无法识别时返回空串。

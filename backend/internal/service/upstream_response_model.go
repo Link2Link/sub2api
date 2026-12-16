@@ -286,12 +286,11 @@ func upstreamModelsMatchForAudit(sentModel, responseModel string) bool {
 		return true
 	}
 
-	// Antigravity selects the thinking tier through the model id
-	// (gemini-4-neon-medium, claude-opus-5-5-high, gemini-3.8-flash-tiered …),
-	// but the upstream reports the base model (gemini-4-neon) as modelVersion.
-	// Only the sent side is stripped, so a response that declares a different
-	// tier (gemini-4-neon-medium → gemini-4-neon-low) is still a mismatch.
-	if sentBase := stripThinkingTierSuffix(sentModel); sentBase != "" && strings.EqualFold(sentBase, responseModel) {
+	// Thinking-tier IDs (gemini-4-neon-high, gemini-3.8-flash-low, claude-opus-5-5-high, ...)
+	// select the reasoning level by name, but Antigravity reports the base
+	// model in modelVersion (gemini-4-neon). Treat that exact base declaration
+	// as the same model for auditing only; raw names stay recorded.
+	if isGeminiThinkingTierBaseResponse(sentModel, responseModel) {
 		return true
 	}
 
@@ -302,19 +301,23 @@ func upstreamModelsMatchForAudit(sentModel, responseModel string) bool {
 	return sentGrokModel != "" && sentGrokModel == canonicalGrokBuildRuntimeModel(responseModel)
 }
 
-// stripThinkingTierSuffix removes one trailing thinking-tier suffix
-// (geminiThinkingVariantSuffixes, case-insensitive) from a model id. It returns
-// "" when the model carries no such suffix or nothing would remain.
-func stripThinkingTierSuffix(model string) string {
-	model = strings.TrimSpace(model)
-	// geminiThinkingVariantSuffixes lists -extra-low before -low, so the longer
-	// suffix wins for ids such as gemini-3.8-flash-extra-low.
-	for _, suffix := range geminiThinkingVariantSuffixes {
-		if len(model) > len(suffix) && strings.EqualFold(model[len(model)-len(suffix):], suffix) {
-			return model[:len(model)-len(suffix)]
-		}
+// isGeminiThinkingTierBaseResponse reports whether responseModel is exactly
+// the base model of the thinking-tier variant sentModel (Gemini models and
+// unified-tier families such as claude-opus-5-5 / claude-sonnet-5-5). Only the
+// direction "sent tier variant -> reported base" is accepted: a different
+// tier (gemini-4-neon-high -> gemini-4-neon-low), a different family, or a
+// suffixed response for a bare request still count as mismatches.
+func isGeminiThinkingTierBaseResponse(sentModel, responseModel string) bool {
+	sent := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(sentModel)), "models/")
+	base, ok := trimGeminiThinkingTierSuffix(sent)
+	if !ok || base == "gemini" {
+		return false
 	}
-	return ""
+	if !strings.HasPrefix(base, "gemini-") && !antigravityUnifiedTierFamilies[base] {
+		return false
+	}
+	response := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(responseModel)), "models/")
+	return response == base
 }
 
 func canonicalGrokBuildRuntimeModel(model string) string {
