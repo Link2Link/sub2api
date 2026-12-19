@@ -103,7 +103,19 @@ type antigravityCompatScanEvent struct {
 
 const antigravityCompatPreContentKeepaliveInterval = 30 * time.Second
 
-func emitAntigravityCompatEvents(data []byte, adapter antigravityCompatStreamAdapter, writer *antigravityClientWriter) {
+func observeAntigravityClaudeSSEEvents(c *gin.Context, originalModel string, data []byte) {
+	if c == nil || len(data) == 0 || !isClaudeModelName(originalModel) {
+		return
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if payload, ok := extractAnthropicSSEDataLine(line); ok {
+			MarkClaudeRefusalPayload(c, PlatformAntigravity, []byte(strings.TrimSpace(payload)), nil)
+		}
+	}
+}
+
+func emitAntigravityCompatEvents(c *gin.Context, originalModel string, data []byte, adapter antigravityCompatStreamAdapter, writer *antigravityClientWriter) {
+	observeAntigravityClaudeSSEEvents(c, originalModel, data)
 	for _, line := range strings.Split(string(data), "\n") {
 		if payload, ok := strings.CutPrefix(line, "data:"); ok {
 			var event apicompat.AnthropicStreamEvent
@@ -113,7 +125,6 @@ func emitAntigravityCompatEvents(data []byte, adapter antigravityCompatStreamAda
 		}
 	}
 }
-
 func (s *AntigravityGatewayService) handleAntigravityCompatStream(
 	c *gin.Context,
 	resp *http.Response,
@@ -172,7 +183,9 @@ func (s *AntigravityGatewayService) handleAntigravityCompatStreamWithTiming(
 	w := agStreamWriter(c, prefix)
 	processor := antigravity.NewStreamingProcessor(originalModel)
 	processor.DeferFinish()
-	o := s.pumpOptions(startTime, func(line string) { emitAntigravityCompatEvents(processor.ProcessLine(line), adapter, w) })
+	o := s.pumpOptions(startTime, func(line string) {
+		emitAntigravityCompatEvents(c, originalModel, processor.ProcessLine(line), adapter, w)
+	})
 	o.headers = streamStart
 	o.preContentPing = interval
 	o.preContentWait = maxPreContentWait
@@ -187,8 +200,11 @@ func (s *AntigravityGatewayService) handleAntigravityCompatStreamWithTiming(
 	}
 	if !result.clientDisconnect {
 		events, _ := processor.Finish()
-		emitAntigravityCompatEvents(events, adapter, w)
+		emitAntigravityCompatEvents(c, originalModel, events, adapter, w)
 		adapter.Finalize(w)
+	}
+	if result != nil && result.usage != nil {
+		UpdateOpsCyberPolicyUsage(c, result.usage.InputTokens+result.usage.CacheCreationInputTokens+result.usage.CacheReadInputTokens, result.usage.OutputTokens)
 	}
 	return result, nil
 }

@@ -700,21 +700,29 @@ func TestAntigravityCompatRejectsUnsupportedAccountType(t *testing.T) {
 
 func TestBuildAntigravityCompatGeminiBody_BillingHeader(t *testing.T) {
 	const header = "x-anthropic-billing-header: cch=abc;"
-	svc := &AntigravityGatewayService{}
-	for _, tail := range []string{"x-anthropic-billing-header:value", "  Hello"} {
-		request, err := convertAntigravityCompatResponsesToAnthropic(&apicompat.ResponsesRequest{
-			Model:        "gemini-2.5-flash",
-			Instructions: header + "\n" + header + "\n" + tail,
-			Input:        json.RawMessage(`"hi"`),
+	for _, asUser := range []bool{false, true} {
+		t.Run(fmt.Sprintf("as_user=%t", asUser), func(t *testing.T) {
+			svc := newAntigravityCompatServiceWithSettings(config.GatewayConfig{}, nil, systemPromptAsUserSettings(asUser))
+			path := "request.systemInstruction.parts.1.text"
+			if asUser {
+				path = "request.contents.0.parts.0.text"
+			}
+			for _, tail := range []string{"x-anthropic-billing-header:value", "  Hello"} {
+				request, err := convertAntigravityCompatResponsesToAnthropic(&apicompat.ResponsesRequest{
+					Model:        "gemini-2.5-flash",
+					Instructions: header + "\n" + header + "\n" + tail,
+					Input:        json.RawMessage(`"hi"`),
+				})
+				require.NoError(t, err)
+				body, err := json.Marshal(request)
+				require.NoError(t, err)
+				wrapped, err := svc.buildAntigravityCompatGeminiBody(context.Background(), body, nil, "project-1", request.Model)
+				require.NoError(t, err)
+				if got := gjson.GetBytes(wrapped, path).String(); got != tail {
+					t.Errorf("system text (%s) = %q, want %q", path, got, tail)
+				}
+			}
 		})
-		require.NoError(t, err)
-		body, err := json.Marshal(request)
-		require.NoError(t, err)
-		wrapped, err := svc.buildAntigravityCompatGeminiBody(context.Background(), body, nil, "project-1", request.Model)
-		require.NoError(t, err)
-		if got := gjson.GetBytes(wrapped, "request.systemInstruction.parts.1.text").String(); got != tail {
-			t.Errorf("system text = %q, want %q", got, tail)
-		}
 	}
 }
 

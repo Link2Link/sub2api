@@ -302,6 +302,7 @@ func (s *AntigravityGatewayService) writeMappedClaudeError(c *gin.Context, accou
 
 func (s *AntigravityGatewayService) writeMappedClaudeErrorWithURL(c *gin.Context, account *Account, upstreamStatus int, upstreamRequestID, upstreamURL string, body []byte) error {
 	MarkResponseCommitted(c)
+	MarkClaudeSafeguardError(c, claudeAccountPlatform(account), upstreamStatus, body, nil)
 	upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(body))
 	upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
 	logBody, maxBytes := s.getLogConfig()
@@ -453,6 +454,9 @@ func (s *AntigravityGatewayService) handleClaudeStreamToNonStreaming(c *gin.Cont
 
 		return nil, s.writeClaudeError(c, http.StatusBadGateway, errType, errMsg)
 	}
+	if strings.Contains(strings.ToLower(originalModel), "claude") {
+		MarkClaudeRefusalPayload(c, PlatformAntigravity, claudeResp, streamRes.usage)
+	}
 	c.Data(http.StatusOK, "application/json", claudeResp)
 	return streamRes, nil
 }
@@ -464,6 +468,7 @@ func (s *AntigravityGatewayService) handleClaudeStreamingResponse(c *gin.Context
 	processor.DeferFinish()
 	o := s.pumpOptions(start, func(line string) {
 		if events := processor.ProcessLine(line); len(events) > 0 {
+			observeAntigravityClaudeSSEEvents(c, model, events)
 			w.Write(events)
 		}
 	})
@@ -484,8 +489,12 @@ func (s *AntigravityGatewayService) handleClaudeStreamingResponse(c *gin.Context
 	}
 	if !result.clientDisconnect {
 		if events, _ := processor.Finish(); len(events) > 0 {
+			observeAntigravityClaudeSSEEvents(c, model, events)
 			w.Write(events)
 		}
+	}
+	if result != nil && result.usage != nil {
+		UpdateOpsCyberPolicyUsage(c, result.usage.InputTokens+result.usage.CacheCreationInputTokens+result.usage.CacheReadInputTokens, result.usage.OutputTokens)
 	}
 	return result, nil
 }
@@ -627,7 +636,15 @@ func streamGeminiSSEAsClaude(c *gin.Context, resp *http.Response, startTime time
 			if !ok {
 				// 上游完成，发送结束事件
 				finalEvents, agUsage := processor.Finish()
+				convertedFinalUsage := convertUsage(agUsage)
 				if len(finalEvents) > 0 {
+					if strings.Contains(strings.ToLower(originalModel), "claude") {
+						for _, line := range strings.Split(string(finalEvents), "\n") {
+							if data, ok := extractAnthropicSSEDataLine(line); ok {
+								MarkClaudeRefusalPayload(c, PlatformAntigravity, []byte(strings.TrimSpace(data)), convertedFinalUsage)
+							}
+						}
+					}
 					cw.Write(finalEvents)
 				} else if !processor.MessageStartSent() && !cw.Disconnected() {
 					// 整个流未收到任何可解析的上游数据（全部 SSE 行均无法被 JSON 解析），

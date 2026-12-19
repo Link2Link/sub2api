@@ -157,47 +157,80 @@ func (s *AntigravityGatewayService) validateAntigravityCompatAccount(c *gin.Cont
 }
 
 func convertAntigravityCompatResponsesToAnthropic(request *apicompat.ResponsesRequest) (*apicompat.AnthropicRequest, error) {
-	prepared := *request
-	prepared.Instructions = antigravity.NeutralizeSystemIdentity(request.Instructions)
-	input := gjson.ParseBytes(request.Input)
-	if !input.IsArray() {
-		return apicompat.ResponsesToAnthropicRequest(&prepared)
+	request.Instructions = antigravity.NeutralizeSystemIdentity(request.Instructions)
+	root := parseRawJSONView(request.Input)
+	if !root.IsArray() {
+		return apicompat.ResponsesToAnthropicRequest(request)
 	}
 
-	// The shared Anthropic bridge collects every system/developer item into its
-	// opening prompt. Keep later instructions at their turn before tool pairing.
-	started, changed := false, false
-	items := input.Array()
-	rawItems := make([]string, len(items))
-	for i, item := range items {
-		rawItems[i] = item.Raw
+	var edits []jsonSpanEdit
+	collectNeutralized := func(text gjson.Result) {
+		if text.Type != gjson.String {
+			return
+		}
+		neutral := antigravity.NeutralizeSystemIdentity(text.String())
+		if neutral == text.String() {
+			return
+		}
+		if edit, ok := newJSONSpanEdit(text, string(appendSJSONString(nil, neutral))); ok {
+			edits = append(edits, edit)
+		}
+	}
+
+	// Keep leading instructions as system/developer (only neutralizing identity spans
+	// in place), and turn later mid-conversation instructions into user reminders
+	// before tool pairing.
+	started := false
+	var marshalErr error
+	root.ForEach(func(_, item gjson.Result) bool {
 		role := item.Get("role").String()
 		if role != "system" && role != "developer" {
 			started = true
-			continue
+			return true
 		}
-		text, normalized := antigravityCompatInstructionText(item.Get("content"))
-		if !started && !normalized {
-			continue
-		}
-		if started {
-			role = "user"
-			text = strings.TrimSpace(text)
-			if text != "" {
-				text = "<system-reminder>\n" + text + "\n</system-reminder>"
+		content := item.Get("content")
+		if !started {
+			if content.Type == gjson.String {
+				collectNeutralized(content)
+				return true
 			}
+			if !content.IsArray() {
+				return true
+			}
+			content.ForEach(func(_, part gjson.Result) bool {
+				switch part.Get("type").String() {
+				case "text", "input_text", "output_text":
+					collectNeutralized(part.Get("text"))
+				}
+				return true
+			})
+			return true
 		}
-		message, err := json.Marshal(map[string]string{"type": "message", "role": role, "content": text})
+
+		text, _ := antigravityCompatInstructionText(content)
+		text = strings.TrimSpace(text)
+		if text != "" {
+			text = "<system-reminder>\n" + text + "\n</system-reminder>"
+		}
+		message, err := json.Marshal(map[string]string{"type": "message", "role": "user", "content": text})
 		if err != nil {
-			return nil, err
+			marshalErr = err
+			return false
 		}
-		rawItems[i] = string(message)
-		changed = true
+		if edit, ok := newJSONSpanEdit(item, string(message)); ok {
+			edits = append(edits, edit)
+		}
+		return true
+	})
+	if marshalErr != nil {
+		return nil, marshalErr
 	}
-	if changed {
-		prepared.Input = []byte("[" + strings.Join(rawItems, ",") + "]")
+	if len(edits) > 0 {
+		if rewritten, ok := applyJSONSpanEdits(request.Input, edits); ok {
+			request.Input = rewritten
+		}
 	}
-	return apicompat.ResponsesToAnthropicRequest(&prepared)
+	return apicompat.ResponsesToAnthropicRequest(request)
 }
 
 // Use the bridge's text-part ordering and separator, normalizing each block
@@ -657,6 +690,7 @@ func (s *AntigravityGatewayService) writeMappedAntigravityCompatError(
 	body []byte,
 ) error {
 	MarkResponseCommitted(c)
+	MarkClaudeSafeguardErrorForAccount(c, account, upstreamStatus, body, nil)
 	message := sanitizeUpstreamErrorMessage(strings.TrimSpace(extractAntigravityErrorMessage(body)))
 	detail := s.getUpstreamErrorDetail(body)
 	setOpsUpstreamError(c, upstreamStatus, message, detail)
@@ -694,6 +728,13 @@ func (s *AntigravityGatewayService) handleChatCompletionsNonStreamingFromAntigra
 	if err != nil {
 		return nil, s.mapAntigravityCompatCollectionError(c, err)
 	}
+	if isClaudeModelName(originalModel) {
+		var usage *ClaudeUsage
+		if result != nil {
+			usage = result.usage
+		}
+		MarkClaudeRefusalPayload(c, PlatformAntigravity, claudeResponse, usage)
+	}
 	var anthropicResponse apicompat.AnthropicResponse
 	if json.Unmarshal(claudeResponse, &anthropicResponse) != nil {
 		return nil, s.writeAntigravityCompatError(c, http.StatusBadGateway, "upstream_error", "Failed to parse upstream response")
@@ -712,6 +753,13 @@ func (s *AntigravityGatewayService) handleResponsesNonStreamingFromAntigravity(
 	claudeResponse, result, err := s.collectClaudeStreamResponse(c, resp, startTime, originalModel)
 	if err != nil {
 		return nil, s.mapAntigravityCompatCollectionError(c, err)
+	}
+	if isClaudeModelName(originalModel) {
+		var usage *ClaudeUsage
+		if result != nil {
+			usage = result.usage
+		}
+		MarkClaudeRefusalPayload(c, PlatformAntigravity, claudeResponse, usage)
 	}
 	var anthropicResponse apicompat.AnthropicResponse
 	if json.Unmarshal(claudeResponse, &anthropicResponse) != nil {
