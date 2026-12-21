@@ -97,6 +97,7 @@ func (s *AntigravityGatewayService) pumpAntigravity(c *gin.Context, resp *http.R
 			}
 		}
 	}
+	var counters geminiUsageCounters
 	var visible, terminal, started bool
 	var shells []string
 	shellBytes := 0
@@ -187,7 +188,7 @@ func (s *AntigravityGatewayService) pumpAntigravity(c *gin.Context, resp *http.R
 			}
 			frame := gjson.Parse(strings.TrimSpace(payload))
 			s.observeAntigravityGeminiSSELine(c, ev.line)
-			if u := extractGeminiUsage([]byte(frame.Raw)); u != nil {
+			if u := counters.observe([]byte(frame.Raw)); u != nil {
 				result.usage = u
 			}
 			reason := frame.Get("candidates.0.finishReason").String()
