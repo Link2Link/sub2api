@@ -513,6 +513,34 @@ func TestResolveBedrockModelID(t *testing.T) {
 		assert.Equal(t, "global.anthropic.claude-sonnet-5-5", modelID)
 	})
 
+	t.Run("claude 5.6 models resolve to global profiles without region rewrite", func(t *testing.T) {
+		for _, tc := range []struct {
+			input string
+			want  string
+		}{
+			{"claude-opus-5-6", "global.anthropic.claude-opus-5-6"},
+			{"claude-sonnet-5-6", "global.anthropic.claude-sonnet-5-6"},
+		} {
+			account := &Account{
+				Platform: PlatformAnthropic,
+				Type:     AccountTypeBedrock,
+				Credentials: map[string]any{
+					"aws_region": "eu-west-1",
+				},
+			}
+			modelID, ok := ResolveBedrockModelID(account, tc.input)
+			require.True(t, ok, tc.input)
+			assert.Equal(t, tc.want, modelID, tc.input)
+
+			body := []byte(`{"model":"` + tc.input + `","max_tokens":1024,"thinking":{"type":"enabled","budget_tokens":4096},"output_config":{"effort":"xhigh"},"messages":[{"role":"user","content":"hello"}]}`)
+			prepared, err := PrepareBedrockRequestBodyWithTokens(body, modelID, nil, true)
+			require.NoError(t, err)
+			assert.Equal(t, "xhigh", gjson.GetBytes(prepared, "output_config.effort").String())
+			assert.Equal(t, "adaptive", gjson.GetBytes(prepared, "thinking.type").String())
+			assert.False(t, gjson.GetBytes(prepared, "thinking.budget_tokens").Exists())
+		}
+	})
+
 	t.Run("default alias resolves and adjusts region", func(t *testing.T) {
 		account := &Account{
 			Platform: PlatformAnthropic,

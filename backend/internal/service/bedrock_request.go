@@ -122,21 +122,31 @@ func isLikelyBedrockModelID(modelID string) bool {
 	return isRegionalBedrockModelID(lower)
 }
 
+func isBedrockGlobalDefaultProfile(modelID string) bool {
+	switch modelID {
+	case "global.anthropic.claude-sonnet-5-5",
+		"global.anthropic.claude-opus-5-6",
+		"global.anthropic.claude-sonnet-5-6":
+		return true
+	default:
+		return false
+	}
+}
+
 func normalizeBedrockModelID(modelID string) (normalized string, shouldAdjustRegion bool, ok bool) {
 	modelID = strings.TrimSpace(modelID)
 	if modelID == "" {
 		return "", false, false
 	}
 	if mapped, exists := domain.DefaultBedrockModelMapping[modelID]; exists {
-		// Sonnet 5.5 currently has only a global inference profile on
-		// bedrock-runtime. A caller's AWS region selects the endpoint, but must
-		// not rewrite the profile ID to a regional one that does not exist.
-		if mapped == "global.anthropic.claude-sonnet-5-5" {
+		// Global-default profiles (Sonnet 5.5 and Claude 5.6) should not have
+		// their global prefix rewritten to a regional one automatically.
+		if isBedrockGlobalDefaultProfile(mapped) {
 			return mapped, false, true
 		}
 		return mapped, true, true
 	}
-	if modelID == "global.anthropic.claude-sonnet-5-5" {
+	if isBedrockGlobalDefaultProfile(modelID) {
 		return modelID, false, true
 	}
 	if isRegionalBedrockModelID(modelID) {
@@ -250,10 +260,10 @@ func PrepareBedrockRequestBodyWithTokens(body []byte, modelID string, betaTokens
 	// 参考 litellm: _convert_output_format_to_inline_schema()
 	body = convertOutputFormatToInlineSchema(body)
 
-	// InvokeModel accepts output_config.effort for Sonnet 5.5. Keep just that
-	// field; output_config.format has already been inlined above, and older
-	// models retain the existing output_config stripping behavior.
-	if claude.IsSonnet55(modelID) {
+	// InvokeModel accepts output_config.effort for Sonnet 5.5 and Claude 5.6.
+	// Keep just that field; output_config.format has already been inlined above,
+	// and older models retain the existing output_config stripping behavior.
+	if claude.IsSonnet55(modelID) || claude.Claude56ModelID(modelID) != "" {
 		if effort := gjson.GetBytes(body, "output_config.effort"); effort.Exists() {
 			body, err = sjson.SetRawBytes(body, "output_config", []byte(`{"effort":`+effort.Raw+`}`))
 		} else {
@@ -814,7 +824,7 @@ func sanitizeBedrockThinking(body []byte, modelID string) []byte {
 		return body
 	}
 
-	if claude.IsSonnet55(modelID) {
+	if claude.IsSonnet55(modelID) || claude.Claude56ModelID(modelID) != "" {
 		return adaptThinkingToClaude55(body, modelID)
 	}
 
