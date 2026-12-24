@@ -46,7 +46,7 @@ func (s *GatewayService) ForwardAsChatCompletions(
 	originalModel := ccReq.Model
 	clientStream := ccReq.Stream
 
-	// Resolve the final upstream model before model-specific conversion.
+	// 2. Resolve the final upstream model before model-specific conversion.
 	mappedModel := originalModel
 	if account.IsClaudeCodeCompatEnabled() {
 		mappedModel = resolveClaudeCodeCompatModel(account, originalModel)
@@ -64,13 +64,16 @@ func (s *GatewayService) ForwardAsChatCompletions(
 			mappedModel = normalized
 		}
 	}
-	// Antigravity relay accounts reach Gemini through the Messages bridge.
-	// Use the same history policy as the native OAuth path for Gemini targets.
-	convertChat := chatCompletionsToResponses
-	if account.Platform == PlatformAntigravity && strings.HasPrefix(strings.ToLower(mappedModel), "gemini-") {
-		convertChat = geminiChatCompletionsToResponses
+	// Convert CC → Responses → Anthropic (chained conversion).
+	// Claude refuses (reasoning_extraction) when earlier turns show reasoning as
+	// visible text, and Antigravity Gemini relay targets carry thinking via
+	// thoughtSignature rather than history text; drop history reasoning for both.
+	if ResolveThinkingProtocol(mappedModel) == ThinkingProtocolAnthropicStrict ||
+		isClaudeAnthropicModel(mappedModel) ||
+		(account.Platform == PlatformAntigravity && strings.HasPrefix(strings.ToLower(mappedModel), "gemini-")) {
+		dropChatHistoryReasoning(ccReq.Messages)
 	}
-	responsesReq, err := convertChat(s.cfg, &ccReq)
+	responsesReq, err := chatCompletionsToResponses(s.cfg, &ccReq)
 	if err != nil {
 		return nil, fmt.Errorf("convert chat completions to responses: %w", err)
 	}

@@ -3,6 +3,7 @@ package service
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 
 	"errors"
@@ -55,9 +56,22 @@ func doAntigravityInference(upstream HTTPUpstream, req *http.Request, body []byt
 			return nil, err
 		}
 		next := req.Clone(ctx)
-		next.Body = io.NopCloser(bytes.NewReader(payload))
-		next.ContentLength = int64(len(payload))
-		next.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(payload)), nil }
+		wire := payload
+		if strings.EqualFold(strings.TrimSpace(next.Header.Get("Content-Encoding")), "gzip") {
+			var compressed bytes.Buffer
+			writer := gzip.NewWriter(&compressed)
+			if _, err := writer.Write(payload); err != nil {
+				_ = writer.Close()
+				return nil, err
+			}
+			if err := writer.Close(); err != nil {
+				return nil, err
+			}
+			wire = compressed.Bytes()
+		}
+		next.Body = io.NopCloser(bytes.NewReader(wire))
+		next.ContentLength = int64(len(wire))
+		next.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(wire)), nil }
 		return upstream.Do(next, proxy, account.ID, account.Concurrency)
 	}}
 	return resp, nil
