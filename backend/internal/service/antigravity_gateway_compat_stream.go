@@ -199,6 +199,14 @@ func (s *AntigravityGatewayService) handleAntigravityCompatStreamWithTiming(
 		return agStreamFailure(c, result, err, func(reason string) { adapter.WriteError(w, reason) })
 	}
 	if !result.clientDisconnect {
+		if result.usage != nil && (result.usage.InputTokens > 0 || result.usage.OutputTokens > 0 || result.usage.CacheReadInputTokens > 0 || result.usage.ImageOutputTokens > 0) {
+			processor.OverrideUsage(antigravity.ClaudeUsage{
+				InputTokens:          result.usage.InputTokens,
+				OutputTokens:         result.usage.OutputTokens,
+				CacheReadInputTokens: result.usage.CacheReadInputTokens,
+				ImageOutputTokens:    result.usage.ImageOutputTokens,
+			})
+		}
 		events, _ := processor.Finish()
 		emitAntigravityCompatEvents(c, originalModel, events, adapter, w)
 		adapter.Finalize(w)

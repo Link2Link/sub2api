@@ -29,7 +29,7 @@ func geminiChatCompletionsToResponses(cfg *config.Config, req *apicompat.ChatCom
 			msg.Content = dropChatReasoningContentParts(msg.Content)
 		}
 	}
-	return chatCompletionsToResponses(cfg, req)
+	return apicompat.ChatCompletionsToResponsesForGeminiWithMinOutputTokens(req, configuredMinOutputTokens(cfg))
 }
 
 func settingServiceConfig(settingService *SettingService) *config.Config {

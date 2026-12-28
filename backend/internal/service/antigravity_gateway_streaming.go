@@ -487,6 +487,14 @@ func (s *AntigravityGatewayService) handleClaudeStreamingResponse(c *gin.Context
 		})
 	}
 	if !result.clientDisconnect {
+		if result.usage != nil && (result.usage.InputTokens > 0 || result.usage.OutputTokens > 0 || result.usage.CacheReadInputTokens > 0 || result.usage.ImageOutputTokens > 0) {
+			processor.OverrideUsage(antigravity.ClaudeUsage{
+				InputTokens:          result.usage.InputTokens,
+				OutputTokens:         result.usage.OutputTokens,
+				CacheReadInputTokens: result.usage.CacheReadInputTokens,
+				ImageOutputTokens:    result.usage.ImageOutputTokens,
+			})
+		}
 		if events, _ := processor.Finish(); len(events) > 0 {
 			observeAntigravityClaudeSSEEvents(c, model, events)
 			w.Write(events)
@@ -514,6 +522,8 @@ func streamGeminiSSEAsClaude(c *gin.Context, resp *http.Response, startTime time
 	}
 
 	processor := antigravity.NewStreamingProcessor(originalModel)
+	var counters geminiUsageCounters
+	var cumulativeUsage *ClaudeUsage
 	processor.SetThinkingSignaturePrefix(opts.ThinkingSignaturePrefix)
 	processor.SetDropTextSignatures(opts.DropTextSignatures)
 	var firstTokenMs *int
@@ -623,6 +633,9 @@ func streamGeminiSSEAsClaude(c *gin.Context, resp *http.Response, startTime time
 	// finishUsage 是获取 processor 最终 usage 的辅助函数
 	finishUsage := func() *ClaudeUsage {
 		_, agUsage := processor.Finish()
+		if cumulativeUsage != nil {
+			return cumulativeUsage
+		}
 		return convertUsage(agUsage)
 	}
 
@@ -634,8 +647,19 @@ func streamGeminiSSEAsClaude(c *gin.Context, resp *http.Response, startTime time
 			}
 			if !ok {
 				// 上游完成，发送结束事件
+				if cumulativeUsage != nil {
+					processor.OverrideUsage(antigravity.ClaudeUsage{
+						InputTokens:          cumulativeUsage.InputTokens,
+						OutputTokens:         cumulativeUsage.OutputTokens,
+						CacheReadInputTokens: cumulativeUsage.CacheReadInputTokens,
+						ImageOutputTokens:    cumulativeUsage.ImageOutputTokens,
+					})
+				}
 				finalEvents, agUsage := processor.Finish()
 				convertedFinalUsage := convertUsage(agUsage)
+				if cumulativeUsage != nil {
+					convertedFinalUsage = cumulativeUsage
+				}
 				if len(finalEvents) > 0 {
 					if strings.Contains(strings.ToLower(originalModel), "claude") {
 						for _, line := range strings.Split(string(finalEvents), "\n") {
@@ -655,7 +679,7 @@ func streamGeminiSSEAsClaude(c *gin.Context, resp *http.Response, startTime time
 						RetryableOnSameAccount: true,
 					}
 				}
-				return &antigravityStreamResult{usage: convertUsage(agUsage), firstTokenMs: firstTokenMs, clientDisconnect: cw.Disconnected()}, nil
+				return &antigravityStreamResult{usage: convertedFinalUsage, firstTokenMs: firstTokenMs, clientDisconnect: cw.Disconnected()}, nil
 			}
 			if ev.err != nil {
 				if disconnect, handled := handleStreamReadError(ev.err, cw.Disconnected(), "antigravity claude"); handled {
@@ -672,8 +696,21 @@ func streamGeminiSSEAsClaude(c *gin.Context, resp *http.Response, startTime time
 
 			lastDataAt = time.Now()
 			observeLine(ev.line)
+			if payload, ok := extractOpenAISSEDataLine(ev.line); ok {
+				if observed := counters.observeEnvelope([]byte(payload)); observed != nil {
+					cumulativeUsage = observed
+				}
+			}
 
 			// 处理 SSE 行，转换为 Claude 格式
+			if cumulativeUsage != nil {
+				processor.OverrideUsage(antigravity.ClaudeUsage{
+					InputTokens:          cumulativeUsage.InputTokens,
+					OutputTokens:         cumulativeUsage.OutputTokens,
+					CacheReadInputTokens: cumulativeUsage.CacheReadInputTokens,
+					ImageOutputTokens:    cumulativeUsage.ImageOutputTokens,
+				})
+			}
 			claudeEvents := processor.ProcessLine(strings.TrimRight(ev.line, "\r\n"))
 			if len(claudeEvents) > 0 {
 				if firstTokenMs == nil {
